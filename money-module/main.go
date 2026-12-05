@@ -13,13 +13,14 @@ import (
 
 	constants "money-module/internal/config"
 	handlers "money-module/internal/grpc"
+	"money-module/internal/repository"
 	service "money-module/internal/service"
+	"money-module/internal/storage/wal"
 	"money-module/internal/transport/h2grpc"
 	"money-module/internal/transport/iouring"
 
 	pb "warchest/protos/mm_pb"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	tb "github.com/tigerbeetle/tigerbeetle-go"
 )
 
@@ -88,18 +89,20 @@ func main() {
 	initCtx, cancel := ctx.WithTimeout(ctx.Background(), 10*time.Second)
 	defer cancel()
 
-	dbURL := os.Getenv("MM_DATABASE_URL")
-	if dbURL == "" {
-		log.Fatal("MM_DATABASE_URL environment variable is required")
+	walPath := os.Getenv("MM_WAL_PATH")
+	if walPath == "" {
+		walPath = "/data/meta/metadata.wal"
 	}
 
-	dbPool, err := pgxpool.New(initCtx, dbURL)
+	walStore, err := wal.Open(walPath)
 	if err != nil {
-		log.Fatalf("Failed to initialise Postgres Pool: %v", err)
+		log.Fatalf("Failed to open WAL store at %s: %v", walPath, err)
 	}
-	defer dbPool.Close()
-	if err = dbPool.Ping(initCtx); err != nil {
-		log.Fatalf("Failed to ping Postgres: %v", err)
+	defer walStore.Close()
+
+	accountRepo := repository.NewWALAccountRepository(walStore)
+	if err = accountRepo.SeedSystemAccounts(initCtx); err != nil {
+		log.Fatalf("Failed to seed system accounts in WAL: %v", err)
 	}
 
 	tbClient, err := init_tb()
@@ -109,8 +112,8 @@ func main() {
 	defer tbClient.Close()
 
 	service := &service.MoneyModuleService{
-		Tb: tbClient,
-		Pg: dbPool,
+		Tb:      tbClient,
+		Queries: accountRepo,
 	}
 
 	handler := &handlers.MoneyModuleHandler{
@@ -134,9 +137,11 @@ func main() {
 	defer stop()
 
 	log.Printf(
-		"MoneyModule gRPC server listening on %s (transport=%s, workers=%d)...",
+		"MoneyModule gRPC server listening on %s (transport=%s, wal=%s [%s], workers=%d)...",
 		reactor.Addr(),
 		reactor.TransportName(),
+		walStore.EngineName(),
+		walStore.Path(),
 		srv.WorkerCount(),
 	)
 	if err = srv.Serve(runCtx, reactor); err != nil {

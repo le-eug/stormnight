@@ -1,20 +1,4 @@
 services:
-  warchest-postgres-mm:
-    image: postgres:18-alpine
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: password
-      POSTGRES_DB: money_module
-    networks:
-      - devsoc-network
-    volumes:
-      - postgres_mm_data:/var/lib/postgresql
-    healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
   warchest-tigerbeetle:
     build:
       context: ./tigerbeetle
@@ -33,14 +17,17 @@ services:
     ports:
       - "6767:6767"
     environment:
-      MM_DATABASE_URL: "postgres://postgres:password@warchest-postgres-mm:5432/money_module?sslmode=disable"
+      MM_WAL_PATH: "/data/meta/metadata.wal"
       TIGERBEETLE_ADDRESS: "warchest-tigerbeetle:3000"
       MM_PORT: 6767
+      MM_BANK_ENCRYPTION_KEY: "${MM_BANK_ENCRYPTION_KEY:-}"
+      GOMEMLIMIT: "768MiB"
+      GOGC: "200"
+    volumes:
+      - mm_meta_data:/data/meta
     networks:
       - devsoc-network
     depends_on:
-      warchest-postgres-mm:
-        condition: service_healthy
       warchest-tigerbeetle:
         condition: service_started
     security_opt:
@@ -48,7 +35,7 @@ services:
     restart: on-failure
 
 volumes:
-  postgres_mm_data:
+  mm_meta_data:
   tigerbeetle_data:
 
 networks:
