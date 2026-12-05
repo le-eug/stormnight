@@ -153,30 +153,36 @@ func (MMS MoneyModuleService) validateBankDetailsAccount(
 func validateBankDetails(
 	bsb, accountNumber, accountHolderName string,
 ) (bankDetailsPayload, error) {
-	if !validBSB(bsb) || !validAccountNumber(accountNumber) ||
+	normalizedBSB, ok := normalizeBSB(bsb)
+	if !ok || !validAccountNumber(accountNumber) ||
 		strings.TrimSpace(accountHolderName) == "" {
 		return bankDetailsPayload{}, ErrInvalidBankDetails
 	}
 	return bankDetailsPayload{
-		BSB:               bsb,
+		BSB:               normalizedBSB,
 		AccountNumber:     accountNumber,
 		AccountHolderName: strings.TrimSpace(accountHolderName),
 	}, nil
 }
 
-func validBSB(value string) bool {
+func normalizeBSB(value string) (string, bool) {
 	if len(value) == 7 && value[3] == '-' {
 		value = value[:3] + value[4:]
 	}
 	if len(value) != 6 {
-		return false
+		return "", false
 	}
 	for _, digit := range value {
 		if digit < '0' || digit > '9' {
-			return false
+			return "", false
 		}
 	}
-	return true
+	return value[:3] + "-" + value[3:], true
+}
+
+func validBSB(value string) bool {
+	_, ok := normalizeBSB(value)
+	return ok
 }
 
 func validAccountNumber(value string) bool {

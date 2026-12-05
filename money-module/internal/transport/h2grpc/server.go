@@ -23,7 +23,7 @@ import (
 const (
 	defaultMaxRecvMsgSize = 4 << 20 // 4 MiB, matching google.golang.org/grpc default
 	defaultMaxSendMsgSize = math.MaxInt32
-	defaultJobQueueCap    = 8192
+	defaultJobQueueCap    = 65536
 )
 
 type registeredMethod struct {
@@ -119,14 +119,14 @@ var (
 	_ iouring.Handler       = (*Server)(nil)
 )
 
-// DefaultWorkerCount returns a worker pool size tuned for I/O-bound Postgres + TigerBeetle RPCs.
+// DefaultWorkerCount returns a worker pool size tuned for high-concurrency TigerBeetle + WAL RPCs.
 func DefaultWorkerCount() int {
 	if v := strings.TrimSpace(os.Getenv("MM_WORKERS")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			return n
 		}
 	}
-	return max(runtime.NumCPU()*16, 32)
+	return max(runtime.NumCPU()*64, 128)
 }
 
 // NewServer creates a new gRPC-over-HTTP/2 server ready for RegisterService calls.

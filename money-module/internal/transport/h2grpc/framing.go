@@ -57,9 +57,9 @@ const (
 	defaultInitialWindowSize int32  = 65535
 	maxAllowedFrameSize      uint32 = (1 << 24) - 1
 
-	serverMaxConcurrentStreams uint32 = 1024
-	serverInitialWindowSize    uint32 = 1 << 20  // 1 MiB per stream
-	serverConnWindowSize       uint32 = 16 << 20 // 16 MiB per connection
+	serverMaxConcurrentStreams uint32 = 16384
+	serverInitialWindowSize    uint32 = 2 << 20  // 2 MiB per stream
+	serverConnWindowSize       uint32 = 32 << 20 // 32 MiB per connection
 	serverMaxFrameSize         uint32 = 65536
 )
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	db "money-module/db/postgres/generated"
 	"strings"
+	"sync"
 
 	pb "warchest/protos/mm_pb"
 
@@ -201,8 +202,16 @@ func (MMS MoneyModuleService) CreateWalletForSociety(
 		Code:   code,
 		Flags:  tb.AccountFlags{DebitsMustNotExceedCredits: true}.ToUint16(),
 	}
-	_, err = MMS.Tb.CreateAccounts([]tb.Account{newAccount})
-	return err
+	results, err := MMS.Tb.CreateAccounts([]tb.Account{newAccount})
+	if err != nil {
+		return err
+	}
+	for _, res := range results {
+		if res.Status != tb.AccountCreated && res.Status != tb.AccountExists {
+			return fmt.Errorf("create TigerBeetle account %x: %s", uuid, res.Status.String())
+		}
+	}
+	return nil
 }
 
 func (MMS MoneyModuleService) CreateSociety(
@@ -490,21 +499,65 @@ func (MMS MoneyModuleService) GetAllSocietyTransfers(
 			fmt.Errorf("list society accounts: %w", err)
 	}
 
+	perAccount := make([][]tb.Transfer, len(accounts))
+	if len(accounts) <= 1 {
+		for i, account := range accounts {
+			transfers, err := MMS.Tb.GetAccountTransfers(tb.AccountFilter{
+				AccountID: tb.BytesToUint128(account.ID.Bytes),
+				Limit:     8189,
+				Flags: tb.AccountFilterFlags{
+					Debits:  true,
+					Credits: true,
+				}.ToUint32(),
+			})
+			if err != nil {
+				return nil, constants.TransactionInternalError,
+					fmt.Errorf("fetch transfers for society account %x: %w", account.ID.Bytes, err)
+			}
+			perAccount[i] = transfers
+		}
+	} else {
+		const maxParallel = 16
+		sem := make(chan struct{}, min(len(accounts), maxParallel))
+		var (
+			wg       sync.WaitGroup
+			errMu    sync.Mutex
+			firstErr error
+		)
+		for i, account := range accounts {
+			sem <- struct{}{}
+			wg.Add(1)
+			go func(idx int, accID [16]byte) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				transfers, err := MMS.Tb.GetAccountTransfers(tb.AccountFilter{
+					AccountID: tb.BytesToUint128(accID),
+					Limit:     8189,
+					Flags: tb.AccountFilterFlags{
+						Debits:  true,
+						Credits: true,
+					}.ToUint32(),
+				})
+				if err != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = fmt.Errorf("fetch transfers for society account %x: %w", accID, err)
+					}
+					errMu.Unlock()
+					return
+				}
+				perAccount[idx] = transfers
+			}(i, account.ID.Bytes)
+		}
+		wg.Wait()
+		if firstErr != nil {
+			return nil, constants.TransactionInternalError, firstErr
+		}
+	}
+
 	uniqueTransfers := make(map[[16]byte]tb.Transfer)
 	transferOrder := make([][16]byte, 0)
-	for _, account := range accounts {
-		transfers, err := MMS.Tb.GetAccountTransfers(tb.AccountFilter{
-			AccountID: tb.BytesToUint128(account.ID.Bytes),
-			Limit:     8189,
-			Flags: tb.AccountFilterFlags{
-				Debits:  true,
-				Credits: true,
-			}.ToUint32(),
-		})
-		if err != nil {
-			return nil, constants.TransactionInternalError,
-				fmt.Errorf("fetch transfers for society account %x: %w", account.ID.Bytes, err)
-		}
+	for _, transfers := range perAccount {
 		for _, transfer := range transfers {
 			transactionID := transfer.UserData128.Bytes()
 			if transactionID == ([16]byte{}) {

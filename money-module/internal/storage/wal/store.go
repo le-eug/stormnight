@@ -19,9 +19,9 @@ var (
 )
 
 const (
-	maxGroupCommitBatch      = 256
-	writeQueueCap            = 4096
-	initialSocietyLedgerSeq  = int32(100) // matches 00004_create_societies.sql
+	maxGroupCommitBatch     = 1024
+	writeQueueCap           = 16384
+	initialSocietyLedgerSeq = int32(100) // matches 00004_create_societies.sql
 )
 
 // SocietyRecord is the persisted metadata for a society.

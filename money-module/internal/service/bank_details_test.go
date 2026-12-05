@@ -55,7 +55,7 @@ func TestBankDetailsLifecycleEncryptsMasksAuditsAndDestroys(t *testing.T) {
 		t.Fatalf("update bank details: %v", err)
 	}
 	if updated.GetMaskedAccountNumber() != "****7654" ||
-		updated.GetBsb() != "062000" ||
+		updated.GetBsb() != "062-000" ||
 		updated.GetAccountHolderName() != "Corrected Name" {
 		t.Fatalf("unexpected update response: %+v", updated)
 	}

@@ -20,8 +20,8 @@ import (
 
 const (
 	maxRings  = 16
-	sqEntries = 2048
-	cqEntries = 16384
+	sqEntries = 4096
+	cqEntries = 32768
 
 	kindAccept = 1
 	kindRecv   = 2
