@@ -2,9 +2,13 @@ package grpc
 
 import (
 	"context"
+	"errors"
+	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	constants "money-module/internal/config"
 	"money-module/internal/service"
@@ -22,27 +26,120 @@ func NewMoneyModuleHandler() *MoneyModuleHandler {
 	return &MoneyModuleHandler{}
 }
 
+func societyResponse(societyID [16]byte, name string, archived bool) *pb.Society {
+	return &pb.Society{
+		Id:         &pb.UUID{Value: societyID[:]},
+		Name:       name,
+		IsArchived: archived,
+	}
+}
+
+func societyError(err error) error {
+	switch {
+	case errors.Is(err, service.ErrSocietyNotFound):
+		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, service.ErrSocietyArchived):
+		return status.Error(codes.FailedPrecondition, err.Error())
+	default:
+		return status.Error(codes.Internal, err.Error())
+	}
+}
+
+func bankDetailsError(err error) error {
+	switch {
+	case errors.Is(err, service.ErrInvalidBankDetails),
+		errors.Is(err, service.ErrBankDetailsAccountIsBudget):
+		return status.Error(codes.InvalidArgument, "invalid bank details or account")
+	case errors.Is(err, service.ErrBankAccountNotFound),
+		errors.Is(err, service.ErrBankDetailsNotFound),
+		errors.Is(err, service.ErrSocietyNotFound):
+		return status.Error(codes.NotFound, "account or bank details not found")
+	case errors.Is(err, service.ErrBankAccountArchived),
+		errors.Is(err, service.ErrBankSocietyArchived),
+		errors.Is(err, service.ErrSocietyArchived):
+		return status.Error(codes.FailedPrecondition, "account or society is archived")
+	default:
+		return status.Error(codes.Internal, "bank details operation failed")
+	}
+}
+
+func (h *MoneyModuleHandler) CreateSociety(
+	ctx context.Context,
+	req *pb.CreateSocietyRequest,
+) (*pb.Society, error) {
+	society, err := h.Svc.CreateSociety(ctx, req.GetName())
+	if err != nil {
+		if strings.TrimSpace(req.GetName()) == "" {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+		return nil, societyError(err)
+	}
+	return societyResponse(society.ID.Bytes, society.Name, society.IsArchived), nil
+}
+
+func (h *MoneyModuleHandler) ReadSociety(
+	ctx context.Context,
+	req *pb.ReadSocietyRequest,
+) (*pb.Society, error) {
+	id, err := parseUUID(req.GetId(), "id")
+	if err != nil {
+		return nil, err
+	}
+	society, err := h.Svc.ReadSociety(ctx, id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, status.Error(codes.NotFound, "society not found")
+		}
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return societyResponse(society.ID.Bytes, society.Name, society.IsArchived), nil
+}
+
+func (h *MoneyModuleHandler) ArchiveSociety(
+	ctx context.Context,
+	req *pb.ArchiveSocietyRequest,
+) (*pb.Society, error) {
+	id, err := parseUUID(req.GetId(), "id")
+	if err != nil {
+		return nil, err
+	}
+	society, err := h.Svc.ArchiveSociety(ctx, id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, status.Error(codes.NotFound, "society not found")
+		}
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return societyResponse(society.ID.Bytes, society.Name, society.IsArchived), nil
+}
+
 func (h *MoneyModuleHandler) CreateAccount(
 	ctx context.Context,
 	req *pb.CreateAccountRequest,
 ) (*pb.WalletDetailsResponse, error) {
-	if req.GetOwnerId().String() == "" {
-		return nil, status.Error(codes.InvalidArgument, "user_id cannot be empty")
+	ownerID, err := parseUUID(req.GetOwnerId(), "owner_id")
+	if err != nil {
+		return nil, err
 	}
-	uuid := [16]byte(req.GetOwnerId().Value)
-	// forward to service layer
-	err := h.Svc.CreateAccount(
-		ctx, uuid, req.BudgetName, req.OwnerType.String(), constants.ACCOUNT,
+	societyID, err := parseUUID(req.GetSocietyId(), "society_id")
+	if err != nil {
+		return nil, err
+	}
+	walletID := tb.ID().Bytes()
+	err = h.Svc.CreateAccountForSociety(
+		ctx, walletID, req.BudgetName, req.OwnerType.String(), constants.ACCOUNT, societyID,
 	)
 	if err != nil {
-		return nil, status.Error(codes.Internal, "User already exists")
+		return nil, societyError(err)
 	}
 
 	out := &pb.WalletDetailsResponse{
-		OwnerType:  pb.OwnerType_USER,
-		OwnerId:    req.OwnerId,
+		Id:         &pb.UUID{Value: walletID[:]},
+		OwnerType:  req.OwnerType,
+		OwnerId:    &pb.UUID{Value: ownerID[:]},
 		WalletType: pb.WalletType_ACCOUNT,
 		WalletName: req.BudgetName,
+		SocietyId:  req.SocietyId,
 	}
 	return out, nil
 }
@@ -58,8 +155,8 @@ func (h *MoneyModuleHandler) ReadAccount(
 	uuid := [16]byte(req.GetId().Value)
 	// forward to service layer
 
-	ownerType, ownerId, walletType, walletName, isArchived, err :=
-		h.Svc.ReadAccount(ctx, uuid, constants.ACCOUNT)
+	ownerType, ownerId, walletType, walletName, isArchived, societyID, err :=
+		h.Svc.ReadWallet(ctx, uuid, constants.ACCOUNT)
 
 	if err != nil {
 		//TODO: Determine what the error code should be
@@ -73,6 +170,7 @@ func (h *MoneyModuleHandler) ReadAccount(
 		Id:         req.Id,
 		IsArchived: isArchived,
 		OwnerId:    ownerId,
+		SocietyId:  &pb.UUID{Value: societyID[:]},
 	}
 	return out, nil
 }
@@ -100,8 +198,8 @@ func (h *MoneyModuleHandler) UpdateAccount(
 		//TODO: Determine what the error code should be
 		return nil, status.Error(codes.Internal, "User already exists")
 	}
-	ownerType, ownerId, walletType, walletName, isArchived, err :=
-		h.Svc.ReadAccount(ctx, uuid, constants.ACCOUNT)
+	ownerType, ownerId, walletType, walletName, isArchived, societyID, err :=
+		h.Svc.ReadWallet(ctx, uuid, constants.ACCOUNT)
 
 	if err != nil {
 		//TODO: Determine what the error code should be
@@ -115,6 +213,7 @@ func (h *MoneyModuleHandler) UpdateAccount(
 		Id:         req.Id,
 		IsArchived: isArchived,
 		OwnerId:    ownerId,
+		SocietyId:  &pb.UUID{Value: societyID[:]},
 	}
 	return out, nil
 }
@@ -133,8 +232,8 @@ func (h *MoneyModuleHandler) ArchiveAccount(
 		//TODO: Determine what the error code should be
 		return nil, status.Error(codes.Internal, "User already exists")
 	}
-	ownerType, ownerId, walletType, walletName, isArchived, err :=
-		h.Svc.ReadAccount(ctx, uuid, constants.ACCOUNT)
+	ownerType, ownerId, walletType, walletName, isArchived, societyID, err :=
+		h.Svc.ReadWallet(ctx, uuid, constants.ACCOUNT)
 
 	if err != nil {
 		//TODO: Determine what the error code should be
@@ -148,6 +247,7 @@ func (h *MoneyModuleHandler) ArchiveAccount(
 		Id:         req.Id,
 		IsArchived: isArchived,
 		OwnerId:    ownerId,
+		SocietyId:  &pb.UUID{Value: societyID[:]},
 	}
 	return out, nil
 }
@@ -156,23 +256,29 @@ func (h *MoneyModuleHandler) CreateBudget(
 	ctx context.Context,
 	req *pb.CreateBudgetRequest,
 ) (*pb.WalletDetailsResponse, error) {
-	if req.GetOwnerId().String() == "" {
-		return nil, status.Error(codes.InvalidArgument, "user_id cannot be empty")
+	ownerID, err := parseUUID(req.GetOwnerId(), "owner_id")
+	if err != nil {
+		return nil, err
 	}
-	uuid := [16]byte(req.GetOwnerId().Value)
-	// forward to service layer
-	err := h.Svc.CreateAccount(
-		ctx, uuid, req.BudgetName, req.OwnerType.String(), constants.BUDGET,
+	societyID, err := parseUUID(req.GetSocietyId(), "society_id")
+	if err != nil {
+		return nil, err
+	}
+	walletID := tb.ID().Bytes()
+	err = h.Svc.CreateAccountForSociety(
+		ctx, walletID, req.BudgetName, req.OwnerType.String(), constants.BUDGET, societyID,
 	)
 	if err != nil {
-		return nil, status.Error(codes.Internal, "User already exists")
+		return nil, societyError(err)
 	}
 
 	out := &pb.WalletDetailsResponse{
-		OwnerType:  pb.OwnerType_USER,
-		OwnerId:    req.OwnerId,
-		WalletType: pb.WalletType_ACCOUNT,
+		Id:         &pb.UUID{Value: walletID[:]},
+		OwnerType:  req.OwnerType,
+		OwnerId:    &pb.UUID{Value: ownerID[:]},
+		WalletType: pb.WalletType_BUDGET,
 		WalletName: req.BudgetName,
+		SocietyId:  req.SocietyId,
 	}
 	return out, nil
 }
@@ -189,8 +295,8 @@ func (h *MoneyModuleHandler) ReadBudget(
 	uuid := [16]byte(req.GetId().Value)
 	// forward to service layer
 
-	ownerType, ownerId, walletType, walletName, isArchived, err :=
-		h.Svc.ReadAccount(ctx, uuid, constants.BUDGET)
+	ownerType, ownerId, walletType, walletName, isArchived, societyID, err :=
+		h.Svc.ReadWallet(ctx, uuid, constants.BUDGET)
 
 	if err != nil {
 		//TODO: Determine what the error code should be
@@ -204,6 +310,7 @@ func (h *MoneyModuleHandler) ReadBudget(
 		Id:         req.Id,
 		IsArchived: isArchived,
 		OwnerId:    ownerId,
+		SocietyId:  &pb.UUID{Value: societyID[:]},
 	}
 	return out, nil
 }
@@ -225,8 +332,8 @@ func (h *MoneyModuleHandler) UpdateBudget(
 		//TODO: Determine what the error code should be
 		return nil, status.Error(codes.Internal, "User already exists")
 	}
-	ownerType, ownerId, walletType, walletName, isArchived, err :=
-		h.Svc.ReadAccount(ctx, uuid, constants.BUDGET)
+	ownerType, ownerId, walletType, walletName, isArchived, societyID, err :=
+		h.Svc.ReadWallet(ctx, uuid, constants.BUDGET)
 
 	if err != nil {
 		//TODO: Determine what the error code should be
@@ -240,6 +347,7 @@ func (h *MoneyModuleHandler) UpdateBudget(
 		Id:         req.Id,
 		IsArchived: isArchived,
 		OwnerId:    ownerId,
+		SocietyId:  &pb.UUID{Value: societyID[:]},
 	}
 	return out, nil
 }
@@ -258,8 +366,8 @@ func (h *MoneyModuleHandler) ArchiveBudget(
 		//TODO: Determine what the error code should be
 		return nil, status.Error(codes.Internal, "User already exists")
 	}
-	ownerType, ownerId, walletType, walletName, isArchived, err :=
-		h.Svc.ReadAccount(ctx, uuid, constants.BUDGET)
+	ownerType, ownerId, walletType, walletName, isArchived, societyID, err :=
+		h.Svc.ReadWallet(ctx, uuid, constants.BUDGET)
 
 	if err != nil {
 		//TODO: Determine what the error code should be
@@ -273,6 +381,7 @@ func (h *MoneyModuleHandler) ArchiveBudget(
 		Id:         req.Id,
 		IsArchived: isArchived,
 		OwnerId:    ownerId,
+		SocietyId:  &pb.UUID{Value: societyID[:]},
 	}
 	return out, nil
 }
@@ -308,8 +417,11 @@ func toGRPCError(txStatus constants.TransactionStatus, err error) error {
 	case constants.TransactionAccountArchived,
 		constants.TransactionPayerArchived,
 		constants.TransactionPayeeArchived,
-		constants.TransactionInsufficientFunds:
+		constants.TransactionInsufficientFunds,
+		constants.TransactionSocietyArchived:
 		return status.Error(codes.FailedPrecondition, err.Error())
+	case constants.TransactionSocietyMismatch:
+		return status.Error(codes.PermissionDenied, err.Error())
 	default:
 		return status.Error(codes.Internal, err.Error())
 	}
@@ -446,7 +558,10 @@ func (h *MoneyModuleHandler) SendBetweenBudgets(
 func toProtoTransfers(transfers []tb.Transfer) []*pb.Transfer {
 	out := make([]*pb.Transfer, 0, len(transfers))
 	for _, transfer := range transfers {
-		id := transfer.ID.Bytes()
+		id := transfer.UserData128.Bytes()
+		if id == ([16]byte{}) {
+			id = transfer.ID.Bytes()
+		}
 		debit := transfer.DebitAccountID.Bytes()
 		credit := transfer.CreditAccountID.Bytes()
 		out = append(out, &pb.Transfer{
@@ -492,11 +607,88 @@ func (h *MoneyModuleHandler) GetBudgetTransfers(
 	return &pb.TransfersResponse{Transfers: toProtoTransfers(transfers)}, nil
 }
 
-//TODO: Check this function doesn't have to be implemented
-// func (h *MoneyModuleHandler) GetSocietyTransfers(
-// 	ctx context.Context,
-// 	req *emptypb.Empty,
-// ) (*pb.TransfersResponse, error) {
-// 	return nil, status.Error(
-// 		codes.Unimplemented, "method GetSocietyTransfers not implemented")
-// }
+func (h *MoneyModuleHandler) GetSocietyTransfers(
+	ctx context.Context,
+	req *pb.SocietyTransfersRequest,
+) (*pb.TransfersResponse, error) {
+	societyID, err := parseUUID(req.GetSocietyId(), "society_id")
+	if err != nil {
+		return nil, err
+	}
+	transfers, txStatus, err := h.Svc.GetAllSocietyTransfers(ctx, societyID)
+	if err != nil {
+		return nil, toGRPCError(txStatus, err)
+	}
+	return &pb.TransfersResponse{Transfers: toProtoTransfers(transfers)}, nil
+}
+
+func (h *MoneyModuleHandler) CreateBankDetails(
+	ctx context.Context,
+	req *pb.CreateBankDetailsRequest,
+) (*pb.BankDetailsResponse, error) {
+	accountID, err := parseUUID(req.GetAccountId(), "account_id")
+	if err != nil {
+		return nil, err
+	}
+	response, err := h.Svc.CreateBankDetails(
+		ctx,
+		accountID,
+		req.GetBsb(),
+		req.GetAccountNumber(),
+		req.GetAccountHolderName(),
+	)
+	if err != nil {
+		return nil, bankDetailsError(err)
+	}
+	return response, nil
+}
+
+func (h *MoneyModuleHandler) ReadBankDetails(
+	ctx context.Context,
+	req *pb.ReadBankDetailsRequest,
+) (*pb.BankDetailsResponse, error) {
+	accountID, err := parseUUID(req.GetAccountId(), "account_id")
+	if err != nil {
+		return nil, err
+	}
+	response, err := h.Svc.ReadBankDetails(ctx, accountID)
+	if err != nil {
+		return nil, bankDetailsError(err)
+	}
+	return response, nil
+}
+
+func (h *MoneyModuleHandler) UpdateBankDetails(
+	ctx context.Context,
+	req *pb.UpdateBankDetailsRequest,
+) (*pb.BankDetailsResponse, error) {
+	accountID, err := parseUUID(req.GetAccountId(), "account_id")
+	if err != nil {
+		return nil, err
+	}
+	response, err := h.Svc.UpdateBankDetails(
+		ctx,
+		accountID,
+		req.GetBsb(),
+		req.GetAccountNumber(),
+		req.GetAccountHolderName(),
+	)
+	if err != nil {
+		return nil, bankDetailsError(err)
+	}
+	return response, nil
+}
+
+func (h *MoneyModuleHandler) ArchiveBankDetails(
+	ctx context.Context,
+	req *pb.ArchiveBankDetailsRequest,
+) (*emptypb.Empty, error) {
+	accountID, err := parseUUID(req.GetAccountId(), "account_id")
+	if err != nil {
+		return nil, err
+	}
+	if err := h.Svc.ArchiveBankDetails(ctx, accountID); err != nil {
+		return nil, bankDetailsError(err)
+	}
+	return &emptypb.Empty{}, nil
+}

@@ -1191,6 +1191,298 @@ func (x *CreateBudgetRequest) GetSocietyId() *UUID {
 	return nil
 }
 
+type CreateBankDetailsRequest struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	AccountId         *UUID                  `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	Bsb               string                 `protobuf:"bytes,2,opt,name=bsb,proto3" json:"bsb,omitempty"`
+	AccountNumber     string                 `protobuf:"bytes,3,opt,name=account_number,json=accountNumber,proto3" json:"account_number,omitempty"`
+	AccountHolderName string                 `protobuf:"bytes,4,opt,name=account_holder_name,json=accountHolderName,proto3" json:"account_holder_name,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *CreateBankDetailsRequest) Reset() {
+	*x = CreateBankDetailsRequest{}
+	mi := &file_mm_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateBankDetailsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateBankDetailsRequest) ProtoMessage() {}
+
+func (x *CreateBankDetailsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mm_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateBankDetailsRequest.ProtoReflect.Descriptor instead.
+func (*CreateBankDetailsRequest) Descriptor() ([]byte, []int) {
+	return file_mm_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *CreateBankDetailsRequest) GetAccountId() *UUID {
+	if x != nil {
+		return x.AccountId
+	}
+	return nil
+}
+
+func (x *CreateBankDetailsRequest) GetBsb() string {
+	if x != nil {
+		return x.Bsb
+	}
+	return ""
+}
+
+func (x *CreateBankDetailsRequest) GetAccountNumber() string {
+	if x != nil {
+		return x.AccountNumber
+	}
+	return ""
+}
+
+func (x *CreateBankDetailsRequest) GetAccountHolderName() string {
+	if x != nil {
+		return x.AccountHolderName
+	}
+	return ""
+}
+
+type ReadBankDetailsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AccountId     *UUID                  `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadBankDetailsRequest) Reset() {
+	*x = ReadBankDetailsRequest{}
+	mi := &file_mm_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadBankDetailsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadBankDetailsRequest) ProtoMessage() {}
+
+func (x *ReadBankDetailsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mm_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadBankDetailsRequest.ProtoReflect.Descriptor instead.
+func (*ReadBankDetailsRequest) Descriptor() ([]byte, []int) {
+	return file_mm_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ReadBankDetailsRequest) GetAccountId() *UUID {
+	if x != nil {
+		return x.AccountId
+	}
+	return nil
+}
+
+type UpdateBankDetailsRequest struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	AccountId         *UUID                  `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	Bsb               string                 `protobuf:"bytes,2,opt,name=bsb,proto3" json:"bsb,omitempty"`
+	AccountNumber     string                 `protobuf:"bytes,3,opt,name=account_number,json=accountNumber,proto3" json:"account_number,omitempty"`
+	AccountHolderName string                 `protobuf:"bytes,4,opt,name=account_holder_name,json=accountHolderName,proto3" json:"account_holder_name,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *UpdateBankDetailsRequest) Reset() {
+	*x = UpdateBankDetailsRequest{}
+	mi := &file_mm_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateBankDetailsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateBankDetailsRequest) ProtoMessage() {}
+
+func (x *UpdateBankDetailsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mm_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateBankDetailsRequest.ProtoReflect.Descriptor instead.
+func (*UpdateBankDetailsRequest) Descriptor() ([]byte, []int) {
+	return file_mm_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *UpdateBankDetailsRequest) GetAccountId() *UUID {
+	if x != nil {
+		return x.AccountId
+	}
+	return nil
+}
+
+func (x *UpdateBankDetailsRequest) GetBsb() string {
+	if x != nil {
+		return x.Bsb
+	}
+	return ""
+}
+
+func (x *UpdateBankDetailsRequest) GetAccountNumber() string {
+	if x != nil {
+		return x.AccountNumber
+	}
+	return ""
+}
+
+func (x *UpdateBankDetailsRequest) GetAccountHolderName() string {
+	if x != nil {
+		return x.AccountHolderName
+	}
+	return ""
+}
+
+type ArchiveBankDetailsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AccountId     *UUID                  `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ArchiveBankDetailsRequest) Reset() {
+	*x = ArchiveBankDetailsRequest{}
+	mi := &file_mm_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ArchiveBankDetailsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ArchiveBankDetailsRequest) ProtoMessage() {}
+
+func (x *ArchiveBankDetailsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mm_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ArchiveBankDetailsRequest.ProtoReflect.Descriptor instead.
+func (*ArchiveBankDetailsRequest) Descriptor() ([]byte, []int) {
+	return file_mm_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ArchiveBankDetailsRequest) GetAccountId() *UUID {
+	if x != nil {
+		return x.AccountId
+	}
+	return nil
+}
+
+type BankDetailsResponse struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	AccountId           *UUID                  `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	Bsb                 string                 `protobuf:"bytes,2,opt,name=bsb,proto3" json:"bsb,omitempty"`
+	MaskedAccountNumber string                 `protobuf:"bytes,3,opt,name=masked_account_number,json=maskedAccountNumber,proto3" json:"masked_account_number,omitempty"`
+	AccountHolderName   string                 `protobuf:"bytes,4,opt,name=account_holder_name,json=accountHolderName,proto3" json:"account_holder_name,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *BankDetailsResponse) Reset() {
+	*x = BankDetailsResponse{}
+	mi := &file_mm_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BankDetailsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BankDetailsResponse) ProtoMessage() {}
+
+func (x *BankDetailsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mm_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BankDetailsResponse.ProtoReflect.Descriptor instead.
+func (*BankDetailsResponse) Descriptor() ([]byte, []int) {
+	return file_mm_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *BankDetailsResponse) GetAccountId() *UUID {
+	if x != nil {
+		return x.AccountId
+	}
+	return nil
+}
+
+func (x *BankDetailsResponse) GetBsb() string {
+	if x != nil {
+		return x.Bsb
+	}
+	return ""
+}
+
+func (x *BankDetailsResponse) GetMaskedAccountNumber() string {
+	if x != nil {
+		return x.MaskedAccountNumber
+	}
+	return ""
+}
+
+func (x *BankDetailsResponse) GetAccountHolderName() string {
+	if x != nil {
+		return x.AccountHolderName
+	}
+	return ""
+}
+
 type UpdateAccountRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            *UUID                  `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1203,7 +1495,7 @@ type UpdateAccountRequest struct {
 
 func (x *UpdateAccountRequest) Reset() {
 	*x = UpdateAccountRequest{}
-	mi := &file_mm_proto_msgTypes[19]
+	mi := &file_mm_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1215,7 +1507,7 @@ func (x *UpdateAccountRequest) String() string {
 func (*UpdateAccountRequest) ProtoMessage() {}
 
 func (x *UpdateAccountRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mm_proto_msgTypes[19]
+	mi := &file_mm_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1228,7 +1520,7 @@ func (x *UpdateAccountRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAccountRequest.ProtoReflect.Descriptor instead.
 func (*UpdateAccountRequest) Descriptor() ([]byte, []int) {
-	return file_mm_proto_rawDescGZIP(), []int{19}
+	return file_mm_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *UpdateAccountRequest) GetId() *UUID {
@@ -1271,7 +1563,7 @@ type UpdateBudgetRequest struct {
 
 func (x *UpdateBudgetRequest) Reset() {
 	*x = UpdateBudgetRequest{}
-	mi := &file_mm_proto_msgTypes[20]
+	mi := &file_mm_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1283,7 +1575,7 @@ func (x *UpdateBudgetRequest) String() string {
 func (*UpdateBudgetRequest) ProtoMessage() {}
 
 func (x *UpdateBudgetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mm_proto_msgTypes[20]
+	mi := &file_mm_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1296,7 +1588,7 @@ func (x *UpdateBudgetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateBudgetRequest.ProtoReflect.Descriptor instead.
 func (*UpdateBudgetRequest) Descriptor() ([]byte, []int) {
-	return file_mm_proto_rawDescGZIP(), []int{20}
+	return file_mm_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *UpdateBudgetRequest) GetId() *UUID {
@@ -1323,299 +1615,6 @@ func (x *UpdateBudgetRequest) GetOwnerId() *UUID {
 func (x *UpdateBudgetRequest) GetWalletName() string {
 	if x != nil {
 		return x.WalletName
-	}
-	return ""
-}
-
-// Banking Information (attached to real accounts)
-type CreateBankDetailsRequest struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	AccountId         *UUID                  `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
-	Bsb               string                 `protobuf:"bytes,2,opt,name=bsb,proto3" json:"bsb,omitempty"`                                          // 6 digits, e.g. "062-000" or "062000"
-	AccountNumber     string                 `protobuf:"bytes,3,opt,name=account_number,json=accountNumber,proto3" json:"account_number,omitempty"` // 6-9 digits
-	AccountHolderName string                 `protobuf:"bytes,4,opt,name=account_holder_name,json=accountHolderName,proto3" json:"account_holder_name,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
-}
-
-func (x *CreateBankDetailsRequest) Reset() {
-	*x = CreateBankDetailsRequest{}
-	mi := &file_mm_proto_msgTypes[21]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *CreateBankDetailsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*CreateBankDetailsRequest) ProtoMessage() {}
-
-func (x *CreateBankDetailsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mm_proto_msgTypes[21]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use CreateBankDetailsRequest.ProtoReflect.Descriptor instead.
-func (*CreateBankDetailsRequest) Descriptor() ([]byte, []int) {
-	return file_mm_proto_rawDescGZIP(), []int{21}
-}
-
-func (x *CreateBankDetailsRequest) GetAccountId() *UUID {
-	if x != nil {
-		return x.AccountId
-	}
-	return nil
-}
-
-func (x *CreateBankDetailsRequest) GetBsb() string {
-	if x != nil {
-		return x.Bsb
-	}
-	return ""
-}
-
-func (x *CreateBankDetailsRequest) GetAccountNumber() string {
-	if x != nil {
-		return x.AccountNumber
-	}
-	return ""
-}
-
-func (x *CreateBankDetailsRequest) GetAccountHolderName() string {
-	if x != nil {
-		return x.AccountHolderName
-	}
-	return ""
-}
-
-type ReadBankDetailsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	AccountId     *UUID                  `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ReadBankDetailsRequest) Reset() {
-	*x = ReadBankDetailsRequest{}
-	mi := &file_mm_proto_msgTypes[22]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ReadBankDetailsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ReadBankDetailsRequest) ProtoMessage() {}
-
-func (x *ReadBankDetailsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mm_proto_msgTypes[22]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ReadBankDetailsRequest.ProtoReflect.Descriptor instead.
-func (*ReadBankDetailsRequest) Descriptor() ([]byte, []int) {
-	return file_mm_proto_rawDescGZIP(), []int{22}
-}
-
-func (x *ReadBankDetailsRequest) GetAccountId() *UUID {
-	if x != nil {
-		return x.AccountId
-	}
-	return nil
-}
-
-type UpdateBankDetailsRequest struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	AccountId         *UUID                  `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
-	Bsb               string                 `protobuf:"bytes,2,opt,name=bsb,proto3" json:"bsb,omitempty"`
-	AccountNumber     string                 `protobuf:"bytes,3,opt,name=account_number,json=accountNumber,proto3" json:"account_number,omitempty"`
-	AccountHolderName string                 `protobuf:"bytes,4,opt,name=account_holder_name,json=accountHolderName,proto3" json:"account_holder_name,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
-}
-
-func (x *UpdateBankDetailsRequest) Reset() {
-	*x = UpdateBankDetailsRequest{}
-	mi := &file_mm_proto_msgTypes[23]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *UpdateBankDetailsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*UpdateBankDetailsRequest) ProtoMessage() {}
-
-func (x *UpdateBankDetailsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mm_proto_msgTypes[23]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use UpdateBankDetailsRequest.ProtoReflect.Descriptor instead.
-func (*UpdateBankDetailsRequest) Descriptor() ([]byte, []int) {
-	return file_mm_proto_rawDescGZIP(), []int{23}
-}
-
-func (x *UpdateBankDetailsRequest) GetAccountId() *UUID {
-	if x != nil {
-		return x.AccountId
-	}
-	return nil
-}
-
-func (x *UpdateBankDetailsRequest) GetBsb() string {
-	if x != nil {
-		return x.Bsb
-	}
-	return ""
-}
-
-func (x *UpdateBankDetailsRequest) GetAccountNumber() string {
-	if x != nil {
-		return x.AccountNumber
-	}
-	return ""
-}
-
-func (x *UpdateBankDetailsRequest) GetAccountHolderName() string {
-	if x != nil {
-		return x.AccountHolderName
-	}
-	return ""
-}
-
-type ArchiveBankDetailsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	AccountId     *UUID                  `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ArchiveBankDetailsRequest) Reset() {
-	*x = ArchiveBankDetailsRequest{}
-	mi := &file_mm_proto_msgTypes[24]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ArchiveBankDetailsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ArchiveBankDetailsRequest) ProtoMessage() {}
-
-func (x *ArchiveBankDetailsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mm_proto_msgTypes[24]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ArchiveBankDetailsRequest.ProtoReflect.Descriptor instead.
-func (*ArchiveBankDetailsRequest) Descriptor() ([]byte, []int) {
-	return file_mm_proto_rawDescGZIP(), []int{24}
-}
-
-func (x *ArchiveBankDetailsRequest) GetAccountId() *UUID {
-	if x != nil {
-		return x.AccountId
-	}
-	return nil
-}
-
-type BankDetailsResponse struct {
-	state               protoimpl.MessageState `protogen:"open.v1"`
-	AccountId           *UUID                  `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
-	Bsb                 string                 `protobuf:"bytes,2,opt,name=bsb,proto3" json:"bsb,omitempty"`
-	MaskedAccountNumber string                 `protobuf:"bytes,3,opt,name=masked_account_number,json=maskedAccountNumber,proto3" json:"masked_account_number,omitempty"` // e.g. "****5678" (last 4 digits only)
-	AccountHolderName   string                 `protobuf:"bytes,4,opt,name=account_holder_name,json=accountHolderName,proto3" json:"account_holder_name,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
-}
-
-func (x *BankDetailsResponse) Reset() {
-	*x = BankDetailsResponse{}
-	mi := &file_mm_proto_msgTypes[25]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *BankDetailsResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*BankDetailsResponse) ProtoMessage() {}
-
-func (x *BankDetailsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mm_proto_msgTypes[25]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use BankDetailsResponse.ProtoReflect.Descriptor instead.
-func (*BankDetailsResponse) Descriptor() ([]byte, []int) {
-	return file_mm_proto_rawDescGZIP(), []int{25}
-}
-
-func (x *BankDetailsResponse) GetAccountId() *UUID {
-	if x != nil {
-		return x.AccountId
-	}
-	return nil
-}
-
-func (x *BankDetailsResponse) GetBsb() string {
-	if x != nil {
-		return x.Bsb
-	}
-	return ""
-}
-
-func (x *BankDetailsResponse) GetMaskedAccountNumber() string {
-	if x != nil {
-		return x.MaskedAccountNumber
-	}
-	return ""
-}
-
-func (x *BankDetailsResponse) GetAccountHolderName() string {
-	if x != nil {
-		return x.AccountHolderName
 	}
 	return ""
 }
@@ -1700,21 +1699,7 @@ const file_mm_proto_rawDesc = "" +
 	"\vbudget_name\x18\x03 \x01(\tR\n" +
 	"budgetName\x121\n" +
 	"\n" +
-	"society_id\x18\x04 \x01(\v2\x12.money_module.UUIDR\tsocietyId\"\xc2\x01\n" +
-	"\x14UpdateAccountRequest\x12\"\n" +
-	"\x02id\x18\x01 \x01(\v2\x12.money_module.UUIDR\x02id\x126\n" +
-	"\n" +
-	"owner_type\x18\x02 \x01(\x0e2\x17.money_module.OwnerTypeR\townerType\x12-\n" +
-	"\bowner_id\x18\x03 \x01(\v2\x12.money_module.UUIDR\aownerId\x12\x1f\n" +
-	"\vwallet_name\x18\x04 \x01(\tR\n" +
-	"walletName\"\xc1\x01\n" +
-	"\x13UpdateBudgetRequest\x12\"\n" +
-	"\x02id\x18\x01 \x01(\v2\x12.money_module.UUIDR\x02id\x126\n" +
-	"\n" +
-	"owner_type\x18\x02 \x01(\x0e2\x17.money_module.OwnerTypeR\townerType\x12-\n" +
-	"\bowner_id\x18\x03 \x01(\v2\x12.money_module.UUIDR\aownerId\x12\x1f\n" +
-	"\vwallet_name\x18\x04 \x01(\tR\n" +
-	"walletName\"\xb6\x01\n" +
+	"society_id\x18\x04 \x01(\v2\x12.money_module.UUIDR\tsocietyId\"\xb6\x01\n" +
 	"\x18CreateBankDetailsRequest\x121\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\v2\x12.money_module.UUIDR\taccountId\x12\x10\n" +
@@ -1738,7 +1723,21 @@ const file_mm_proto_rawDesc = "" +
 	"account_id\x18\x01 \x01(\v2\x12.money_module.UUIDR\taccountId\x12\x10\n" +
 	"\x03bsb\x18\x02 \x01(\tR\x03bsb\x122\n" +
 	"\x15masked_account_number\x18\x03 \x01(\tR\x13maskedAccountNumber\x12.\n" +
-	"\x13account_holder_name\x18\x04 \x01(\tR\x11accountHolderName*-\n" +
+	"\x13account_holder_name\x18\x04 \x01(\tR\x11accountHolderName\"\xc2\x01\n" +
+	"\x14UpdateAccountRequest\x12\"\n" +
+	"\x02id\x18\x01 \x01(\v2\x12.money_module.UUIDR\x02id\x126\n" +
+	"\n" +
+	"owner_type\x18\x02 \x01(\x0e2\x17.money_module.OwnerTypeR\townerType\x12-\n" +
+	"\bowner_id\x18\x03 \x01(\v2\x12.money_module.UUIDR\aownerId\x12\x1f\n" +
+	"\vwallet_name\x18\x04 \x01(\tR\n" +
+	"walletName\"\xc1\x01\n" +
+	"\x13UpdateBudgetRequest\x12\"\n" +
+	"\x02id\x18\x01 \x01(\v2\x12.money_module.UUIDR\x02id\x126\n" +
+	"\n" +
+	"owner_type\x18\x02 \x01(\x0e2\x17.money_module.OwnerTypeR\townerType\x12-\n" +
+	"\bowner_id\x18\x03 \x01(\v2\x12.money_module.UUIDR\aownerId\x12\x1f\n" +
+	"\vwallet_name\x18\x04 \x01(\tR\n" +
+	"walletName*-\n" +
 	"\x06Status\x12\n" +
 	"\n" +
 	"\x06FAILED\x10\x00\x12\v\n" +
@@ -1816,13 +1815,13 @@ var file_mm_proto_goTypes = []any{
 	(*ArchiveWalletRequest)(nil),      // 19: money_module.ArchiveWalletRequest
 	(*CreateAccountRequest)(nil),      // 20: money_module.CreateAccountRequest
 	(*CreateBudgetRequest)(nil),       // 21: money_module.CreateBudgetRequest
-	(*UpdateAccountRequest)(nil),      // 22: money_module.UpdateAccountRequest
-	(*UpdateBudgetRequest)(nil),       // 23: money_module.UpdateBudgetRequest
-	(*CreateBankDetailsRequest)(nil),  // 24: money_module.CreateBankDetailsRequest
-	(*ReadBankDetailsRequest)(nil),    // 25: money_module.ReadBankDetailsRequest
-	(*UpdateBankDetailsRequest)(nil),  // 26: money_module.UpdateBankDetailsRequest
-	(*ArchiveBankDetailsRequest)(nil), // 27: money_module.ArchiveBankDetailsRequest
-	(*BankDetailsResponse)(nil),       // 28: money_module.BankDetailsResponse
+	(*CreateBankDetailsRequest)(nil),  // 22: money_module.CreateBankDetailsRequest
+	(*ReadBankDetailsRequest)(nil),    // 23: money_module.ReadBankDetailsRequest
+	(*UpdateBankDetailsRequest)(nil),  // 24: money_module.UpdateBankDetailsRequest
+	(*ArchiveBankDetailsRequest)(nil), // 25: money_module.ArchiveBankDetailsRequest
+	(*BankDetailsResponse)(nil),       // 26: money_module.BankDetailsResponse
+	(*UpdateAccountRequest)(nil),      // 27: money_module.UpdateAccountRequest
+	(*UpdateBudgetRequest)(nil),       // 28: money_module.UpdateBudgetRequest
 	(*emptypb.Empty)(nil),             // 29: google.protobuf.Empty
 }
 var file_mm_proto_depIdxs = []int32{
@@ -1857,32 +1856,32 @@ var file_mm_proto_depIdxs = []int32{
 	1,  // 28: money_module.CreateBudgetRequest.owner_type:type_name -> money_module.OwnerType
 	3,  // 29: money_module.CreateBudgetRequest.owner_id:type_name -> money_module.UUID
 	3,  // 30: money_module.CreateBudgetRequest.society_id:type_name -> money_module.UUID
-	3,  // 31: money_module.UpdateAccountRequest.id:type_name -> money_module.UUID
-	1,  // 32: money_module.UpdateAccountRequest.owner_type:type_name -> money_module.OwnerType
-	3,  // 33: money_module.UpdateAccountRequest.owner_id:type_name -> money_module.UUID
-	3,  // 34: money_module.UpdateBudgetRequest.id:type_name -> money_module.UUID
-	1,  // 35: money_module.UpdateBudgetRequest.owner_type:type_name -> money_module.OwnerType
-	3,  // 36: money_module.UpdateBudgetRequest.owner_id:type_name -> money_module.UUID
-	3,  // 37: money_module.CreateBankDetailsRequest.account_id:type_name -> money_module.UUID
-	3,  // 38: money_module.ReadBankDetailsRequest.account_id:type_name -> money_module.UUID
-	3,  // 39: money_module.UpdateBankDetailsRequest.account_id:type_name -> money_module.UUID
-	3,  // 40: money_module.ArchiveBankDetailsRequest.account_id:type_name -> money_module.UUID
-	3,  // 41: money_module.BankDetailsResponse.account_id:type_name -> money_module.UUID
+	3,  // 31: money_module.CreateBankDetailsRequest.account_id:type_name -> money_module.UUID
+	3,  // 32: money_module.ReadBankDetailsRequest.account_id:type_name -> money_module.UUID
+	3,  // 33: money_module.UpdateBankDetailsRequest.account_id:type_name -> money_module.UUID
+	3,  // 34: money_module.ArchiveBankDetailsRequest.account_id:type_name -> money_module.UUID
+	3,  // 35: money_module.BankDetailsResponse.account_id:type_name -> money_module.UUID
+	3,  // 36: money_module.UpdateAccountRequest.id:type_name -> money_module.UUID
+	1,  // 37: money_module.UpdateAccountRequest.owner_type:type_name -> money_module.OwnerType
+	3,  // 38: money_module.UpdateAccountRequest.owner_id:type_name -> money_module.UUID
+	3,  // 39: money_module.UpdateBudgetRequest.id:type_name -> money_module.UUID
+	1,  // 40: money_module.UpdateBudgetRequest.owner_type:type_name -> money_module.OwnerType
+	3,  // 41: money_module.UpdateBudgetRequest.owner_id:type_name -> money_module.UUID
 	14, // 42: money_module.MoneyModule.CreateSociety:input_type -> money_module.CreateSocietyRequest
 	15, // 43: money_module.MoneyModule.ReadSociety:input_type -> money_module.ReadSocietyRequest
 	16, // 44: money_module.MoneyModule.ArchiveSociety:input_type -> money_module.ArchiveSocietyRequest
 	20, // 45: money_module.MoneyModule.CreateAccount:input_type -> money_module.CreateAccountRequest
 	18, // 46: money_module.MoneyModule.ReadAccount:input_type -> money_module.GetWalletDetailsRequest
-	22, // 47: money_module.MoneyModule.UpdateAccount:input_type -> money_module.UpdateAccountRequest
+	27, // 47: money_module.MoneyModule.UpdateAccount:input_type -> money_module.UpdateAccountRequest
 	19, // 48: money_module.MoneyModule.ArchiveAccount:input_type -> money_module.ArchiveWalletRequest
 	21, // 49: money_module.MoneyModule.CreateBudget:input_type -> money_module.CreateBudgetRequest
 	18, // 50: money_module.MoneyModule.ReadBudget:input_type -> money_module.GetWalletDetailsRequest
-	23, // 51: money_module.MoneyModule.UpdateBudget:input_type -> money_module.UpdateBudgetRequest
+	28, // 51: money_module.MoneyModule.UpdateBudget:input_type -> money_module.UpdateBudgetRequest
 	19, // 52: money_module.MoneyModule.ArchiveBudget:input_type -> money_module.ArchiveWalletRequest
-	24, // 53: money_module.MoneyModule.CreateBankDetails:input_type -> money_module.CreateBankDetailsRequest
-	25, // 54: money_module.MoneyModule.ReadBankDetails:input_type -> money_module.ReadBankDetailsRequest
-	26, // 55: money_module.MoneyModule.UpdateBankDetails:input_type -> money_module.UpdateBankDetailsRequest
-	27, // 56: money_module.MoneyModule.ArchiveBankDetails:input_type -> money_module.ArchiveBankDetailsRequest
+	22, // 53: money_module.MoneyModule.CreateBankDetails:input_type -> money_module.CreateBankDetailsRequest
+	23, // 54: money_module.MoneyModule.ReadBankDetails:input_type -> money_module.ReadBankDetailsRequest
+	24, // 55: money_module.MoneyModule.UpdateBankDetails:input_type -> money_module.UpdateBankDetailsRequest
+	25, // 56: money_module.MoneyModule.ArchiveBankDetails:input_type -> money_module.ArchiveBankDetailsRequest
 	4,  // 57: money_module.MoneyModule.PayAccountFromBudget:input_type -> money_module.PaymentRequest
 	4,  // 58: money_module.MoneyModule.PayBudgetFromAccount:input_type -> money_module.PaymentRequest
 	5,  // 59: money_module.MoneyModule.PayRootFromAccount:input_type -> money_module.RootPaymentRequest
@@ -1902,9 +1901,9 @@ var file_mm_proto_depIdxs = []int32{
 	17, // 73: money_module.MoneyModule.ReadBudget:output_type -> money_module.WalletDetailsResponse
 	17, // 74: money_module.MoneyModule.UpdateBudget:output_type -> money_module.WalletDetailsResponse
 	17, // 75: money_module.MoneyModule.ArchiveBudget:output_type -> money_module.WalletDetailsResponse
-	28, // 76: money_module.MoneyModule.CreateBankDetails:output_type -> money_module.BankDetailsResponse
-	28, // 77: money_module.MoneyModule.ReadBankDetails:output_type -> money_module.BankDetailsResponse
-	28, // 78: money_module.MoneyModule.UpdateBankDetails:output_type -> money_module.BankDetailsResponse
+	26, // 76: money_module.MoneyModule.CreateBankDetails:output_type -> money_module.BankDetailsResponse
+	26, // 77: money_module.MoneyModule.ReadBankDetails:output_type -> money_module.BankDetailsResponse
+	26, // 78: money_module.MoneyModule.UpdateBankDetails:output_type -> money_module.BankDetailsResponse
 	29, // 79: money_module.MoneyModule.ArchiveBankDetails:output_type -> google.protobuf.Empty
 	6,  // 80: money_module.MoneyModule.PayAccountFromBudget:output_type -> money_module.PaymentResponse
 	6,  // 81: money_module.MoneyModule.PayBudgetFromAccount:output_type -> money_module.PaymentResponse

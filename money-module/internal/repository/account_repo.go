@@ -14,13 +14,15 @@ type AccountRepository interface {
 		id pgtype.UUID,
 		accountName string,
 		ownerType db.OwnerType,
-		ownerID pgtype.UUID) error
+		ownerID pgtype.UUID,
+		societyID pgtype.UUID) error
 	CreateBalance(
 		ctx context.Context,
 		id pgtype.UUID,
 		accountName string,
 		ownerType db.OwnerType,
-		ownerID pgtype.UUID) error
+		ownerID pgtype.UUID,
+		societyID pgtype.UUID) error
 	ReadAccount(ctx context.Context, id pgtype.UUID) (db.Account, error)
 	ArchiveAccount(ctx context.Context, id pgtype.UUID) error
 }
@@ -41,6 +43,7 @@ func (r *sqlAccountRepository) CreateAccount(
 	accountName string,
 	ownerType db.OwnerType,
 	ownerID pgtype.UUID,
+	societyID pgtype.UUID,
 ) error {
 	return r.queries.CreateAccount(ctx, db.CreateAccountParams{
 		ID: id,
@@ -49,6 +52,7 @@ func (r *sqlAccountRepository) CreateAccount(
 		AccountName: accountName,
 		OwnerType:   ownerType,
 		OwnerID:     ownerID,
+		SocietyID:   societyID,
 	})
 }
 
@@ -58,6 +62,7 @@ func (r *sqlAccountRepository) CreateBalance(
 	accountName string,
 	ownerType db.OwnerType,
 	ownerID pgtype.UUID,
+	societyID pgtype.UUID,
 ) error {
 	return r.queries.CreateAccount(ctx, db.CreateAccountParams{
 		ID: id,
@@ -66,6 +71,7 @@ func (r *sqlAccountRepository) CreateBalance(
 		AccountName: accountName,
 		OwnerType:   ownerType,
 		OwnerID:     ownerID,
+		SocietyID:   societyID,
 	})
 }
 

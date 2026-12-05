@@ -87,6 +87,11 @@ func main() {
 	initCtx, cancel := ctx.WithTimeout(ctx.Background(), 10*time.Second)
 	defer cancel()
 
+	bankEncryptionKey, err := constants.BankEncryptionKeyFromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	dbURL := os.Getenv("MM_DATABASE_URL")
 	if dbURL == "" {
 		log.Fatal("MM_DATABASE_URL environment variable is required")
@@ -108,8 +113,9 @@ func main() {
 	defer tbClient.Close()
 
 	service := &service.MoneyModuleService{
-		Tb: tbClient,
-		Pg: dbPool,
+		Tb:                tbClient,
+		Pg:                dbPool,
+		BankEncryptionKey: bankEncryptionKey,
 	}
 
 	handler := &handlers.MoneyModuleHandler{

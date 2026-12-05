@@ -36,6 +36,8 @@ services:
       MM_DATABASE_URL: "postgres://postgres:password@warchest-postgres-mm:5432/money_module?sslmode=disable"
       TIGERBEETLE_ADDRESS: "warchest-tigerbeetle:3000"
       MM_PORT: 6767
+      # Public deterministic key for local competition/testing only; override outside development.
+      MM_BANK_ENCRYPTION_KEY: "${MM_BANK_ENCRYPTION_KEY:-v2DvjLPLeaRuPBW1+bhrGIhLU0SQc5MjVGa6sSix/zY=}"
     networks:
       - devsoc-network
     depends_on:

@@ -46,6 +46,10 @@ message TransfersRequest {
   UUID id = 1;
 }
 
+message SocietyTransfersRequest {
+  UUID society_id = 1;
+}
+
 message Transfer {
   UUID transfer_id = 1;
   UUID sender = 2;
@@ -67,6 +71,24 @@ enum WalletType {
   BUDGET = 1;
 }
 
+message Society {
+  UUID id = 1;
+  string name = 2;
+  bool is_archived = 3;
+}
+
+message CreateSocietyRequest {
+  string name = 1;
+}
+
+message ReadSocietyRequest {
+  UUID id = 1;
+}
+
+message ArchiveSocietyRequest {
+  UUID id = 1;
+}
+
 message WalletDetailsResponse {
   UUID id = 1;
   OwnerType owner_type = 2;
@@ -74,6 +96,7 @@ message WalletDetailsResponse {
   WalletType wallet_type = 4;
   string wallet_name = 5;
   bool is_archived = 6;
+  UUID society_id = 7;
 }
 
 message GetWalletDetailsRequest {
@@ -88,12 +111,43 @@ message CreateAccountRequest {
   OwnerType owner_type = 1;
   UUID owner_id = 2;
   string budget_name = 3;
+  UUID society_id = 4;
 }
 
 message CreateBudgetRequest {
   OwnerType owner_type = 1;
   UUID owner_id = 2;
   string budget_name = 3;
+  UUID society_id = 4;
+}
+
+message CreateBankDetailsRequest {
+  UUID account_id = 1;
+  string bsb = 2;
+  string account_number = 3;
+  string account_holder_name = 4;
+}
+
+message ReadBankDetailsRequest {
+  UUID account_id = 1;
+}
+
+message UpdateBankDetailsRequest {
+  UUID account_id = 1;
+  string bsb = 2;
+  string account_number = 3;
+  string account_holder_name = 4;
+}
+
+message ArchiveBankDetailsRequest {
+  UUID account_id = 1;
+}
+
+message BankDetailsResponse {
+  UUID account_id = 1;
+  string bsb = 2;
+  string masked_account_number = 3;
+  string account_holder_name = 4;
 }
 
 message UpdateAccountRequest {
@@ -111,6 +165,11 @@ message UpdateBudgetRequest {
 }
 
 service MoneyModule {
+  // Society routes
+  rpc CreateSociety(CreateSocietyRequest) returns (Society);
+  rpc ReadSociety(ReadSocietyRequest) returns (Society);
+  rpc ArchiveSociety(ArchiveSocietyRequest) returns (Society);
+
   // Metadata only routes
   rpc CreateAccount(CreateAccountRequest) returns (WalletDetailsResponse);
   rpc ReadAccount(GetWalletDetailsRequest) returns (WalletDetailsResponse);
@@ -121,6 +180,12 @@ service MoneyModule {
   rpc UpdateBudget(UpdateBudgetRequest) returns (WalletDetailsResponse);
   rpc ArchiveBudget(ArchiveWalletRequest) returns (WalletDetailsResponse);
 
+  // Banking information routes
+  rpc CreateBankDetails(CreateBankDetailsRequest) returns (BankDetailsResponse);
+  rpc ReadBankDetails(ReadBankDetailsRequest) returns (BankDetailsResponse);
+  rpc UpdateBankDetails(UpdateBankDetailsRequest) returns (BankDetailsResponse);
+  rpc ArchiveBankDetails(ArchiveBankDetailsRequest) returns (google.protobuf.Empty);
+
   // Money routes
   rpc PayAccountFromBudget (PaymentRequest) returns (PaymentResponse);
   rpc PayBudgetFromAccount (PaymentRequest) returns (PaymentResponse);
@@ -129,5 +194,5 @@ service MoneyModule {
   rpc SendBetweenBudgets (SendRequest) returns (SendResponse);
   rpc GetAccountTransfers (TransfersRequest) returns (TransfersResponse);
   rpc GetBudgetTransfers (TransfersRequest) returns (TransfersResponse);
-  rpc GetSocietyTransfers (google.protobuf.Empty) returns (TransfersResponse);
+  rpc GetSocietyTransfers (SocietyTransfersRequest) returns (TransfersResponse);
 }

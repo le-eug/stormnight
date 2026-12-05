@@ -1,12 +1,18 @@
 -- name: CreateAccount :exec
-INSERT INTO account (id, account_type, account_name, owner_type, owner_id)
+INSERT INTO accounts (id, account_type, account_name, owner_type, owner_id, society_id)
 VALUES (
-    $1, $2, $3, $4, $5
+    $1, $2, $3, $4, $5, $6
 );
 
 -- name: ReadAccount :one
-SELECT * FROM account
+SELECT id, account_type, account_name, owner_type, owner_id, archived_at, society_id
+FROM accounts
 WHERE id = $1;
 
 -- name: ArchiveAccount :exec
-UPDATE account SET archived_at = NOW() WHERE id = $1;
+UPDATE accounts SET archived_at = NOW() WHERE id = $1;
+
+-- name: ListSocietyAccounts :many
+SELECT id, account_type, account_name, owner_type, owner_id, archived_at, society_id
+FROM accounts
+WHERE society_id = $1;

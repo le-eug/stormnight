@@ -18,10 +18,13 @@ import (
 // --- Fakes ---
 
 type fakeAccountStore struct {
-	accounts   map[[16]byte]db.Account
-	readErrors map[[16]byte]error
-	createErr  error
-	archiveErr error
+	accounts    map[[16]byte]db.Account
+	societies   map[[16]byte]db.Society
+	bankDetails map[[16]byte]db.BankDetails
+	bankAudits  []string
+	readErrors  map[[16]byte]error
+	createErr   error
+	archiveErr  error
 
 	createdParams []db.CreateAccountParams
 	archivedIDs   [][16]byte
@@ -29,8 +32,10 @@ type fakeAccountStore struct {
 
 func newFakeAccountStore() *fakeAccountStore {
 	return &fakeAccountStore{
-		accounts:   make(map[[16]byte]db.Account),
-		readErrors: make(map[[16]byte]error),
+		accounts:    make(map[[16]byte]db.Account),
+		societies:   make(map[[16]byte]db.Society),
+		bankDetails: make(map[[16]byte]db.BankDetails),
+		readErrors:  make(map[[16]byte]error),
 	}
 }
 
@@ -48,6 +53,7 @@ func (f *fakeAccountStore) CreateAccount(
 		AccountName: arg.AccountName,
 		OwnerType:   arg.OwnerType,
 		OwnerID:     arg.OwnerID,
+		SocietyID:   arg.SocietyID,
 	}
 	return nil
 }
@@ -66,6 +72,64 @@ func (f *fakeAccountStore) ReadAccount(
 	return acc, nil
 }
 
+func (f *fakeAccountStore) CreateSociety(
+	_ context.Context,
+	arg db.CreateSocietyParams,
+) (db.Society, error) {
+	society := db.Society{
+		ID:              arg.ID,
+		Name:            arg.Name,
+		RealLedgerID:    100,
+		VirtualLedgerID: 101,
+	}
+	f.societies[arg.ID.Bytes] = society
+	return society, nil
+}
+
+func (f *fakeAccountStore) ReadSociety(
+	_ context.Context,
+	id pgtype.UUID,
+) (db.Society, error) {
+	if society, ok := f.societies[id.Bytes]; ok {
+		return society, nil
+	}
+	if id.Bytes == constants.DefaultSocietyID {
+		return db.Society{
+			ID:              id,
+			Name:            "Default Society",
+			RealLedgerID:    int32(constants.RealAccountLedger),
+			VirtualLedgerID: int32(constants.VirtualAccountLedger),
+		}, nil
+	}
+	return db.Society{}, pgx.ErrNoRows
+}
+
+func (f *fakeAccountStore) ArchiveSociety(
+	_ context.Context,
+	id pgtype.UUID,
+) error {
+	society, err := f.ReadSociety(context.Background(), id)
+	if err != nil {
+		return err
+	}
+	society.IsArchived = true
+	f.societies[id.Bytes] = society
+	return nil
+}
+
+func (f *fakeAccountStore) ListSocietyAccounts(
+	_ context.Context,
+	societyID pgtype.UUID,
+) ([]db.Account, error) {
+	accounts := make([]db.Account, 0)
+	for _, account := range f.accounts {
+		if account.SocietyID.Bytes == societyID.Bytes {
+			accounts = append(accounts, account)
+		}
+	}
+	return accounts, nil
+}
+
 func (f *fakeAccountStore) ArchiveAccount(
 	_ context.Context,
 	id pgtype.UUID,
@@ -81,6 +145,58 @@ func (f *fakeAccountStore) ArchiveAccount(
 	return nil
 }
 
+func (f *fakeAccountStore) CreateBankDetails(
+	_ context.Context,
+	arg db.CreateBankDetailsParams,
+) error {
+	f.bankDetails[arg.AccountID.Bytes] = db.BankDetails{
+		AccountID:        arg.AccountID,
+		EncryptedDetails: append([]byte(nil), arg.EncryptedDetails...),
+	}
+	f.bankAudits = append(f.bankAudits, "CREATE")
+	return nil
+}
+
+func (f *fakeAccountStore) ReadBankDetails(
+	_ context.Context,
+	accountID pgtype.UUID,
+) (db.BankDetails, error) {
+	record, ok := f.bankDetails[accountID.Bytes]
+	if !ok {
+		return db.BankDetails{}, pgx.ErrNoRows
+	}
+	f.bankAudits = append(f.bankAudits, "READ")
+	record.EncryptedDetails = append([]byte(nil), record.EncryptedDetails...)
+	return record, nil
+}
+
+func (f *fakeAccountStore) UpdateBankDetails(
+	_ context.Context,
+	arg db.UpdateBankDetailsParams,
+) error {
+	if _, ok := f.bankDetails[arg.AccountID.Bytes]; !ok {
+		return pgx.ErrNoRows
+	}
+	f.bankDetails[arg.AccountID.Bytes] = db.BankDetails{
+		AccountID:        arg.AccountID,
+		EncryptedDetails: append([]byte(nil), arg.EncryptedDetails...),
+	}
+	f.bankAudits = append(f.bankAudits, "UPDATE")
+	return nil
+}
+
+func (f *fakeAccountStore) ArchiveBankDetails(
+	_ context.Context,
+	accountID pgtype.UUID,
+) error {
+	if _, ok := f.bankDetails[accountID.Bytes]; !ok {
+		return pgx.ErrNoRows
+	}
+	delete(f.bankDetails, accountID.Bytes)
+	f.bankAudits = append(f.bankAudits, "ARCHIVE")
+	return nil
+}
+
 type fakeTBClient struct {
 	tb.Client // embed interface so only used methods need implementation
 
@@ -92,9 +208,10 @@ type fakeTBClient struct {
 	createTransfersErr error
 	createdTransfers   []tb.Transfer
 
-	accountTransfersRes []tb.Transfer
-	accountTransfersErr error
-	lastAccountFilter   tb.AccountFilter
+	accountTransfersRes  []tb.Transfer
+	accountTransfersErr  error
+	lastAccountFilter    tb.AccountFilter
+	accountTransfersByID map[[16]byte][]tb.Transfer
 }
 
 func (f *fakeTBClient) CreateAccounts(
@@ -124,6 +241,9 @@ func (f *fakeTBClient) GetAccountTransfers(
 	if f.accountTransfersErr != nil {
 		return nil, f.accountTransfersErr
 	}
+	if transfers, ok := f.accountTransfersByID[filter.AccountID.Bytes()]; ok {
+		return transfers, nil
+	}
 	return f.accountTransfersRes, nil
 }
 
@@ -147,6 +267,7 @@ func makeAccount(
 		AccountName: "test-account",
 		OwnerType:   db.OwnerTypeUSER,
 		OwnerID:     pgtype.UUID{Bytes: testUUID(0x99), Valid: true},
+		SocietyID:   pgtype.UUID{Bytes: constants.DefaultSocietyID, Valid: true},
 	}
 	if archived {
 		acc.ArchivedAt = pgtype.Timestamptz{Time: time.Now(), Valid: true}
@@ -249,6 +370,98 @@ func TestCreateAccount(t *testing.T) {
 			t.Fatalf("expected error, got nil")
 		}
 	})
+}
+
+func TestCreateAccountForSocietyUsesSocietyLedgerAndMetadata(t *testing.T) {
+	ctx := context.Background()
+	societyID := testUUID(41)
+	store := newFakeAccountStore()
+	store.societies[societyID] = db.Society{
+		ID:              pgtype.UUID{Bytes: societyID, Valid: true},
+		Name:            "North",
+		RealLedgerID:    120,
+		VirtualLedgerID: 121,
+	}
+	tbClient := &fakeTBClient{
+		createAccountsRes: []tb.CreateAccountResult{{Status: tb.AccountCreated}},
+	}
+	svc := MoneyModuleService{Tb: tbClient, Queries: store}
+
+	walletID := testUUID(42)
+	if err := svc.CreateAccountForSociety(
+		ctx, walletID, "Main", "USER", constants.ACCOUNT, societyID,
+	); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if store.createdParams[0].SocietyID.Bytes != societyID {
+		t.Fatalf("expected Postgres society_id %x, got %x", societyID, store.createdParams[0].SocietyID.Bytes)
+	}
+	if got := tbClient.createdAccounts[0].Ledger; got != 120 {
+		t.Fatalf("expected society real ledger 120, got %d", got)
+	}
+}
+
+func TestCreateAccountForSocietyRequiresActiveSociety(t *testing.T) {
+	ctx := context.Background()
+	archivedID, missingID := testUUID(43), testUUID(44)
+	store := newFakeAccountStore()
+	store.societies[archivedID] = db.Society{
+		ID:         pgtype.UUID{Bytes: archivedID, Valid: true},
+		IsArchived: true,
+	}
+	tbClient := &fakeTBClient{}
+	svc := MoneyModuleService{Tb: tbClient, Queries: store}
+
+	for _, test := range []struct {
+		name      string
+		societyID [16]byte
+		wantErr   error
+	}{
+		{name: "missing", societyID: missingID, wantErr: ErrSocietyNotFound},
+		{name: "archived", societyID: archivedID, wantErr: ErrSocietyArchived},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := svc.CreateAccountForSociety(
+				ctx, testUUID(45), "Main", "USER", constants.ACCOUNT, test.societyID,
+			)
+			if !errors.Is(err, test.wantErr) {
+				t.Fatalf("expected %v, got %v", test.wantErr, err)
+			}
+		})
+	}
+	if len(store.createdParams) != 0 || len(tbClient.createdAccounts) != 0 {
+		t.Fatal("account creation must stop before Postgres/TigerBeetle writes")
+	}
+}
+
+func TestCreateSocietyInitializesIsolatedTigerBeetleAccounts(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeAccountStore()
+	tbClient := &fakeTBClient{
+		createAccountsRes: []tb.CreateAccountResult{
+			{Status: tb.AccountCreated},
+			{Status: tb.AccountCreated},
+			{Status: tb.AccountCreated},
+		},
+	}
+	svc := MoneyModuleService{Tb: tbClient, Queries: store}
+
+	society, err := svc.CreateSociety(ctx, "North")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(tbClient.createdAccounts) != 3 {
+		t.Fatalf("expected three society system accounts, got %d", len(tbClient.createdAccounts))
+	}
+	if tbClient.createdAccounts[0].Ledger != uint32(society.RealLedgerID) ||
+		tbClient.createdAccounts[2].Ledger != uint32(society.VirtualLedgerID) {
+		t.Fatalf("society system accounts use incorrect ledgers: %+v", tbClient.createdAccounts)
+	}
+	if tbClient.createdAccounts[0].ID == tbClient.createdAccounts[1].ID ||
+		tbClient.createdAccounts[0].ID == tbClient.createdAccounts[2].ID ||
+		tbClient.createdAccounts[1].ID == tbClient.createdAccounts[2].ID {
+		t.Fatal("society system account IDs must be unique")
+	}
 }
 
 func TestReadAccount(t *testing.T) {
@@ -491,6 +704,98 @@ func TestAccountToAccount_ValidationErrors(t *testing.T) {
 			wantStatus: constants.TransactionInvalidAccountType,
 		},
 	})
+}
+
+func TestAccountToAccountRejectsCrossSocietyTransfer(t *testing.T) {
+	ctx := context.Background()
+	payer, payee := testUUID(51), testUUID(52)
+	societyA, societyB := testUUID(61), testUUID(62)
+	store := newFakeAccountStore()
+	store.societies[societyA] = db.Society{
+		ID: pgtype.UUID{Bytes: societyA, Valid: true}, RealLedgerID: 120, VirtualLedgerID: 121,
+	}
+	store.societies[societyB] = db.Society{
+		ID: pgtype.UUID{Bytes: societyB, Valid: true}, RealLedgerID: 122, VirtualLedgerID: 123,
+	}
+	payerAccount := makeAccount(payer, db.AccountTypeREAL, false)
+	payerAccount.SocietyID = pgtype.UUID{Bytes: societyA, Valid: true}
+	payeeAccount := makeAccount(payee, db.AccountTypeREAL, false)
+	payeeAccount.SocietyID = pgtype.UUID{Bytes: societyB, Valid: true}
+	store.accounts[payer] = payerAccount
+	store.accounts[payee] = payeeAccount
+	tbClient := &fakeTBClient{}
+	svc := MoneyModuleService{Tb: tbClient, Queries: store}
+
+	_, status, err := svc.AccountToAccount(ctx, payer, payee, 25)
+	if err == nil || status != constants.TransactionSocietyMismatch {
+		t.Fatalf("expected society mismatch, got status %s and error %v", status, err)
+	}
+	if len(tbClient.createdTransfers) != 0 {
+		t.Fatal("cross-society transfer must not reach TigerBeetle")
+	}
+}
+
+func TestAccountToAccountRejectsArchivedSociety(t *testing.T) {
+	ctx := context.Background()
+	payer, payee, societyID := testUUID(71), testUUID(72), testUUID(73)
+	store := newFakeAccountStore()
+	store.societies[societyID] = db.Society{
+		ID:              pgtype.UUID{Bytes: societyID, Valid: true},
+		IsArchived:      true,
+		RealLedgerID:    130,
+		VirtualLedgerID: 131,
+	}
+	payerAccount := makeAccount(payer, db.AccountTypeREAL, false)
+	payerAccount.SocietyID = pgtype.UUID{Bytes: societyID, Valid: true}
+	payeeAccount := makeAccount(payee, db.AccountTypeREAL, false)
+	payeeAccount.SocietyID = pgtype.UUID{Bytes: societyID, Valid: true}
+	store.accounts[payer] = payerAccount
+	store.accounts[payee] = payeeAccount
+	tbClient := &fakeTBClient{}
+	svc := MoneyModuleService{Tb: tbClient, Queries: store}
+
+	_, status, err := svc.AccountToAccount(ctx, payer, payee, 25)
+	if err == nil || status != constants.TransactionSocietyArchived {
+		t.Fatalf("expected archived society rejection, got status %s and error %v", status, err)
+	}
+	if len(tbClient.createdTransfers) != 0 {
+		t.Fatal("archived-society transfer must not reach TigerBeetle")
+	}
+}
+
+func TestGetAllSocietyTransfersDoesNotLeakOtherSocieties(t *testing.T) {
+	ctx := context.Background()
+	targetID, otherID := testUUID(81), testUUID(82)
+	targetWallet, otherWallet := testUUID(83), testUUID(84)
+	store := newFakeAccountStore()
+	store.societies[targetID] = db.Society{ID: pgtype.UUID{Bytes: targetID, Valid: true}}
+	store.societies[otherID] = db.Society{ID: pgtype.UUID{Bytes: otherID, Valid: true}}
+	targetAccount := makeAccount(targetWallet, db.AccountTypeREAL, false)
+	targetAccount.SocietyID = pgtype.UUID{Bytes: targetID, Valid: true}
+	otherAccount := makeAccount(otherWallet, db.AccountTypeREAL, false)
+	otherAccount.SocietyID = pgtype.UUID{Bytes: otherID, Valid: true}
+	store.accounts[targetWallet] = targetAccount
+	store.accounts[otherWallet] = otherAccount
+	targetTransfer := tb.Transfer{ID: tb.ID(), UserData128: tb.BytesToUint128(testUUID(85))}
+	otherTransfer := tb.Transfer{ID: tb.ID(), UserData128: tb.BytesToUint128(testUUID(86))}
+	tbClient := &fakeTBClient{
+		accountTransfersByID: map[[16]byte][]tb.Transfer{
+			targetWallet: {targetTransfer},
+			otherWallet:  {otherTransfer},
+		},
+	}
+	svc := MoneyModuleService{Tb: tbClient, Queries: store}
+
+	transfers, status, err := svc.GetAllSocietyTransfers(ctx, targetID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if status != constants.TransactionSuccess {
+		t.Fatalf("expected success, got %s", status)
+	}
+	if len(transfers) != 1 || transfers[0].UserData128 != targetTransfer.UserData128 {
+		t.Fatalf("expected only target society transfer, got %+v", transfers)
+	}
 }
 
 func TestAccountToAccount_PayeeErrors(t *testing.T) {

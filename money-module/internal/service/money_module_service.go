@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	db "money-module/db/postgres/generated"
+	"strings"
 
 	pb "warchest/protos/mm_pb"
 
@@ -21,13 +22,28 @@ type AccountStore interface {
 	CreateAccount(ctx context.Context, arg db.CreateAccountParams) error
 	ReadAccount(ctx context.Context, id pgtype.UUID) (db.Account, error)
 	ArchiveAccount(ctx context.Context, id pgtype.UUID) error
+	CreateBankDetails(ctx context.Context, arg db.CreateBankDetailsParams) error
+	ReadBankDetails(ctx context.Context, accountID pgtype.UUID) (db.BankDetails, error)
+	UpdateBankDetails(ctx context.Context, arg db.UpdateBankDetailsParams) error
+	ArchiveBankDetails(ctx context.Context, accountID pgtype.UUID) error
+	CreateSociety(ctx context.Context, arg db.CreateSocietyParams) (db.Society, error)
+	ReadSociety(ctx context.Context, id pgtype.UUID) (db.Society, error)
+	ArchiveSociety(ctx context.Context, id pgtype.UUID) error
+	ListSocietyAccounts(ctx context.Context, societyID pgtype.UUID) ([]db.Account, error)
 }
 
 type MoneyModuleService struct {
-	Tb      tb.Client
-	Pg      *pgxpool.Pool
-	Queries AccountStore
+	Tb                tb.Client
+	Pg                *pgxpool.Pool
+	Queries           AccountStore
+	BankEncryptionKey []byte
 }
+
+var (
+	ErrSocietyNotFound = errors.New("society not found")
+	ErrSocietyArchived = errors.New("society is archived")
+	ErrSocietyMismatch = errors.New("wallets belong to different societies")
+)
 
 func (MMS MoneyModuleService) queries() AccountStore {
 	if MMS.Queries != nil {
@@ -108,7 +124,33 @@ func (MMS MoneyModuleService) CreateAccount(
 	ownerType string,
 	accountType constants.AccountType,
 ) error {
+	return MMS.CreateAccountForSociety(
+		ctx, uuid, name, ownerType, accountType, constants.DefaultSocietyID,
+	)
+}
+
+func (MMS MoneyModuleService) CreateAccountForSociety(
+	ctx context.Context,
+	uuid [16]byte,
+	name string,
+	ownerType string,
+	accountType constants.AccountType,
+	societyID [16]byte,
+) error {
+	society, err := MMS.readActiveSociety(ctx, societyID)
+	if err != nil {
+		return err
+	}
+
 	var pgOwnerType db.OwnerType
+	switch strings.ToUpper(ownerType) {
+	case "USER":
+		ownerType = string(db.OwnerTypeUSER)
+	case "ORG", "ORGANISATION":
+		ownerType = string(db.OwnerTypeORGANISATION)
+	default:
+		return fmt.Errorf("unsupported owner type: %s", ownerType)
+	}
 	if err := pgOwnerType.Scan(ownerType); err != nil {
 		return err
 	}
@@ -120,6 +162,17 @@ func (MMS MoneyModuleService) CreateAccount(
 		AccountType: db.NullAccountType{AccountType: db.AccountTypeREAL, Valid: true},
 		AccountName: name,
 		OwnerType:   pgOwnerType,
+		SocietyID:   pgtype.UUID{Bytes: societyID, Valid: true},
+	}
+	ledger := uint32(society.RealLedgerID)
+	code := constants.RealAccountCode
+	if accountType == constants.BUDGET {
+		queryInfo.AccountType = db.NullAccountType{
+			AccountType: db.AccountTypeVIRTUAL,
+			Valid:       true,
+		}
+		ledger = uint32(society.VirtualLedgerID)
+		code = constants.VirtualAccountCode
 	}
 	if err := queries.CreateAccount(ctx, queryInfo); err != nil {
 		return err
@@ -130,12 +183,118 @@ func (MMS MoneyModuleService) CreateAccount(
 	// that would push the balance below 0 (world/liquidity pool accounts use Flags: 0).
 	newAccount := tb.Account{
 		ID:     tb.BytesToUint128(uuid),
-		Ledger: constants.RealAccountLedger,
-		Code:   constants.RealAccountCode,
+		Ledger: ledger,
+		Code:   code,
 		Flags:  tb.AccountFlags{DebitsMustNotExceedCredits: true}.ToUint16(),
 	}
-	_, err := MMS.Tb.CreateAccounts([]tb.Account{newAccount})
+	_, err = MMS.Tb.CreateAccounts([]tb.Account{newAccount})
 	return err
+}
+
+func (MMS MoneyModuleService) CreateSociety(
+	ctx context.Context,
+	name string,
+) (db.Society, error) {
+	if strings.TrimSpace(name) == "" {
+		return db.Society{}, errors.New("society name cannot be empty")
+	}
+	id := tb.ID().Bytes()
+	society, err := MMS.queries().CreateSociety(ctx, db.CreateSocietyParams{
+		ID:   pgtype.UUID{Bytes: id, Valid: true},
+		Name: name,
+	})
+	if err != nil {
+		return db.Society{}, fmt.Errorf("create society: %w", err)
+	}
+	if err := MMS.createSocietySystemAccounts(society); err != nil {
+		return db.Society{}, err
+	}
+	return society, nil
+}
+
+func (MMS MoneyModuleService) ReadSociety(
+	ctx context.Context,
+	id [16]byte,
+) (db.Society, error) {
+	society, err := MMS.queries().ReadSociety(ctx, pgtype.UUID{Bytes: id, Valid: true})
+	if err != nil {
+		return db.Society{}, err
+	}
+	return society, nil
+}
+
+func (MMS MoneyModuleService) ArchiveSociety(
+	ctx context.Context,
+	id [16]byte,
+) (db.Society, error) {
+	pgID := pgtype.UUID{Bytes: id, Valid: true}
+	if _, err := MMS.queries().ReadSociety(ctx, pgID); err != nil {
+		return db.Society{}, err
+	}
+	if err := MMS.queries().ArchiveSociety(ctx, pgID); err != nil {
+		return db.Society{}, err
+	}
+	return MMS.queries().ReadSociety(ctx, pgID)
+}
+
+func (MMS MoneyModuleService) createSocietySystemAccounts(society db.Society) error {
+	societyID := society.ID.Bytes
+	accounts := []tb.Account{
+		{
+			ID:     constants.GetSocietySystemAccountID(societyID, "real-liquidity"),
+			Ledger: uint32(society.RealLedgerID),
+			Code:   constants.RealAccountCode,
+		},
+		{
+			ID:     constants.GetSocietySystemAccountID(societyID, "world"),
+			Ledger: uint32(society.RealLedgerID),
+			Code:   constants.RealAccountCode,
+		},
+		{
+			ID:     constants.GetSocietySystemAccountID(societyID, "virtual-liquidity"),
+			Ledger: uint32(society.VirtualLedgerID),
+			Code:   constants.VirtualAccountCode,
+		},
+	}
+	results, err := MMS.Tb.CreateAccounts(accounts)
+	if err != nil {
+		return fmt.Errorf("initialize TigerBeetle accounts for society %x: %w", societyID, err)
+	}
+	if len(results) != len(accounts) {
+		return fmt.Errorf(
+			"initialize TigerBeetle accounts for society %x: expected %d results, got %d",
+			societyID,
+			len(accounts),
+			len(results),
+		)
+	}
+	for _, result := range results {
+		if result.Status != tb.AccountCreated && result.Status != tb.AccountExists {
+			return fmt.Errorf(
+				"initialize TigerBeetle account for society %x: %s",
+				societyID,
+				result.Status.String(),
+			)
+		}
+	}
+	return nil
+}
+
+func (MMS MoneyModuleService) readActiveSociety(
+	ctx context.Context,
+	id [16]byte,
+) (db.Society, error) {
+	society, err := MMS.queries().ReadSociety(ctx, pgtype.UUID{Bytes: id, Valid: true})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return db.Society{}, fmt.Errorf("%w: %x", ErrSocietyNotFound, id)
+		}
+		return db.Society{}, fmt.Errorf("read society %x: %w", id, err)
+	}
+	if society.IsArchived {
+		return db.Society{}, ErrSocietyArchived
+	}
+	return society, nil
 }
 
 // helper to convert from repo type -> handler type
@@ -156,19 +315,38 @@ func (MMS MoneyModuleService) ReadAccount(
 	uuid [16]byte,
 	accountType constants.AccountType,
 ) (pb.OwnerType, *pb.UUID, pb.WalletType, string, bool, error) {
-	//TODO: accountType not used
+	ownerType, ownerID, walletType, walletName, isArchived, _, err :=
+		MMS.ReadWallet(ctx, uuid, accountType)
+	return ownerType, ownerID, walletType, walletName, isArchived, err
+}
+
+func (MMS MoneyModuleService) ReadWallet(
+	ctx context.Context,
+	uuid [16]byte,
+	accountType constants.AccountType,
+) (pb.OwnerType, *pb.UUID, pb.WalletType, string, bool, [16]byte, error) {
 	id := pgtype.UUID{Bytes: uuid, Valid: true}
 	account, err := MMS.queries().ReadAccount(ctx, id)
 	if err != nil {
-		return pb.OwnerType_USER, nil, pb.WalletType_BUDGET, "", false, err
+		return pb.OwnerType_USER, nil, pb.WalletType_ACCOUNT, "", false, [16]byte{}, err
 	}
-
+	wantType := db.AccountTypeREAL
+	walletType := pb.WalletType_ACCOUNT
+	if accountType == constants.BUDGET {
+		wantType = db.AccountTypeVIRTUAL
+		walletType = pb.WalletType_BUDGET
+	}
+	if !account.AccountType.Valid || account.AccountType.AccountType != wantType {
+		return pb.OwnerType_USER, nil, walletType, "", false, [16]byte{},
+			fmt.Errorf("wallet %x has unexpected account type", uuid)
+	}
 	ownerID := &pb.UUID{Value: account.OwnerID.Bytes[:]}
 	return toProtoOwnerType(account.OwnerType),
 		ownerID,
-		pb.WalletType_BUDGET,
+		walletType,
 		account.AccountName,
 		account.ArchivedAt.Valid,
+		account.SocietyID.Bytes,
 		nil
 }
 
@@ -202,8 +380,6 @@ func (MMS MoneyModuleService) AccountToAccount(
 		payee,
 		amount,
 		db.AccountTypeREAL,
-		constants.RealAccountLedger,
-		constants.RealAccountCode,
 	)
 }
 
@@ -220,8 +396,6 @@ func (MMS MoneyModuleService) BudgetToBudget(
 		payee,
 		amount,
 		db.AccountTypeVIRTUAL,
-		constants.VirtualAccountLedger,
-		constants.VirtualAccountCode,
 	)
 }
 
@@ -233,22 +407,7 @@ func (MMS MoneyModuleService) AccountToBudget(
 	amount uint64,
 ) ([16]byte, constants.TransactionStatus, error) {
 	return MMS.crossLedgerTransfer(
-		ctx,
-		ledgerEndpoint{
-			id:     accountUuid,
-			typ:    db.AccountTypeREAL,
-			ledger: constants.RealAccountLedger,
-			code:   constants.RealAccountCode,
-			poolID: constants.GetRealLedgerLiquidityBookId(),
-		},
-		ledgerEndpoint{
-			id:     budgetUuid,
-			typ:    db.AccountTypeVIRTUAL,
-			ledger: constants.VirtualAccountLedger,
-			code:   constants.VirtualAccountCode,
-			poolID: constants.GetVirtualLedgerLiquidityBookId(),
-		},
-		amount,
+		ctx, accountUuid, budgetUuid, amount, db.AccountTypeREAL, db.AccountTypeVIRTUAL,
 	)
 }
 
@@ -260,22 +419,7 @@ func (MMS MoneyModuleService) BudgetToAccount(
 	amount uint64,
 ) ([16]byte, constants.TransactionStatus, error) {
 	return MMS.crossLedgerTransfer(
-		ctx,
-		ledgerEndpoint{
-			id:     budgetUuid,
-			typ:    db.AccountTypeVIRTUAL,
-			ledger: constants.VirtualAccountLedger,
-			code:   constants.VirtualAccountCode,
-			poolID: constants.GetVirtualLedgerLiquidityBookId(),
-		},
-		ledgerEndpoint{
-			id:     accountUuid,
-			typ:    db.AccountTypeREAL,
-			ledger: constants.RealAccountLedger,
-			code:   constants.RealAccountCode,
-			poolID: constants.GetRealLedgerLiquidityBookId(),
-		},
-		amount,
+		ctx, budgetUuid, accountUuid, amount, db.AccountTypeVIRTUAL, db.AccountTypeREAL,
 	)
 }
 
@@ -284,15 +428,7 @@ func (MMS MoneyModuleService) RootAccountToAccount(
 	accountUuid [16]byte,
 	amount uint64,
 ) ([16]byte, constants.TransactionStatus, error) {
-	return MMS.sameLedgerTransfer(
-		ctx,
-		constants.GetRealLedgerWorldBookId().Bytes(),
-		accountUuid,
-		amount,
-		db.AccountTypeREAL,
-		constants.RealAccountLedger,
-		constants.RealAccountCode,
-	)
+	return MMS.rootTransfer(ctx, accountUuid, amount, true)
 }
 
 func (MMS MoneyModuleService) AccountToRootAccount(
@@ -300,15 +436,7 @@ func (MMS MoneyModuleService) AccountToRootAccount(
 	accountUuid [16]byte,
 	amount uint64,
 ) ([16]byte, constants.TransactionStatus, error) {
-	return MMS.sameLedgerTransfer(
-		ctx,
-		accountUuid,
-		constants.GetRealLedgerWorldBookId().Bytes(),
-		amount,
-		db.AccountTypeREAL,
-		constants.RealAccountLedger,
-		constants.RealAccountCode,
-	)
+	return MMS.rootTransfer(ctx, accountUuid, amount, false)
 }
 
 func (MMS MoneyModuleService) GetAllAccountTransfers(
@@ -325,11 +453,67 @@ func (MMS MoneyModuleService) GetAllBudgetTransfers(
 	return MMS.getAccountTransfers(ctx, budgetUuid, db.AccountTypeVIRTUAL, "budget")
 }
 
+func (MMS MoneyModuleService) GetAllSocietyTransfers(
+	ctx context.Context,
+	societyID [16]byte,
+) ([]tb.Transfer, constants.TransactionStatus, error) {
+	if _, err := MMS.ReadSociety(ctx, societyID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, constants.TransactionAccountNotFound, fmt.Errorf(
+				"%w: %x",
+				ErrSocietyNotFound,
+				societyID,
+			)
+		}
+		return nil, constants.TransactionInternalError, err
+	}
+	accounts, err := MMS.queries().ListSocietyAccounts(
+		ctx,
+		pgtype.UUID{Bytes: societyID, Valid: true},
+	)
+	if err != nil {
+		return nil, constants.TransactionInternalError,
+			fmt.Errorf("list society accounts: %w", err)
+	}
+
+	uniqueTransfers := make(map[[16]byte]tb.Transfer)
+	transferOrder := make([][16]byte, 0)
+	for _, account := range accounts {
+		transfers, err := MMS.Tb.GetAccountTransfers(tb.AccountFilter{
+			AccountID: tb.BytesToUint128(account.ID.Bytes),
+			Limit:     8189,
+			Flags: tb.AccountFilterFlags{
+				Debits:  true,
+				Credits: true,
+			}.ToUint32(),
+		})
+		if err != nil {
+			return nil, constants.TransactionInternalError,
+				fmt.Errorf("fetch transfers for society account %x: %w", account.ID.Bytes, err)
+		}
+		for _, transfer := range transfers {
+			transactionID := transfer.UserData128.Bytes()
+			if transactionID == ([16]byte{}) {
+				transactionID = transfer.ID.Bytes()
+			}
+			if _, exists := uniqueTransfers[transactionID]; !exists {
+				transferOrder = append(transferOrder, transactionID)
+				uniqueTransfers[transactionID] = transfer
+			}
+		}
+	}
+
+	result := make([]tb.Transfer, 0, len(transferOrder))
+	for _, id := range transferOrder {
+		result = append(result, uniqueTransfers[id])
+	}
+	return result, constants.TransactionSuccess, nil
+}
+
 // --- Shared Transaction Helpers ---
 
 type ledgerEndpoint struct {
 	id     [16]byte
-	typ    db.AccountType
 	ledger uint32
 	code   uint16
 	poolID tb.Uint128
@@ -341,7 +525,7 @@ func (MMS MoneyModuleService) getAccountTransfers(
 	expectedType db.AccountType,
 	role string,
 ) ([]tb.Transfer, constants.TransactionStatus, error) {
-	status, err := MMS.validateAccount(
+	_, status, err := MMS.validateAccount(
 		ctx,
 		id,
 		expectedType,
@@ -394,18 +578,18 @@ func (MMS MoneyModuleService) validateAccount(
 	role string,
 	notFoundStatus constants.TransactionStatus,
 	archivedStatus constants.TransactionStatus,
-) (constants.TransactionStatus, error) {
+) (db.Account, constants.TransactionStatus, error) {
 	pgID := pgtype.UUID{Bytes: id, Valid: true}
 	details, err := MMS.queries().ReadAccount(ctx, pgID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return notFoundStatus, fmt.Errorf("%s account not found: %w", role, err)
+			return db.Account{}, notFoundStatus, fmt.Errorf("%s account not found: %w", role, err)
 		}
-		return constants.TransactionInternalError,
+		return db.Account{}, constants.TransactionInternalError,
 			fmt.Errorf("failed to read %s account: %w", role, err)
 	}
 	if details.ArchivedAt.Valid {
-		return archivedStatus, fmt.Errorf("%s account is archived", role)
+		return db.Account{}, archivedStatus, fmt.Errorf("%s account is archived", role)
 	}
 	if !details.AccountType.Valid {
 		panic(fmt.Sprintf(
@@ -414,32 +598,22 @@ func (MMS MoneyModuleService) validateAccount(
 		))
 	}
 	if details.AccountType.AccountType != expectedType {
-		return constants.TransactionInvalidAccountType, fmt.Errorf(
+		return db.Account{}, constants.TransactionInvalidAccountType, fmt.Errorf(
 			"%s account has invalid type %s (expected %s)",
 			role,
 			details.AccountType.AccountType,
 			expectedType,
 		)
 	}
-	return constants.TransactionSuccess, nil
-}
-
-// helper to check that a liquidity pool is in a valid state
-func (MMS MoneyModuleService) mustReadLiquidityPool(
-	ctx context.Context,
-	id tb.Uint128,
-	label string,
-) db.Account {
-	pgID := pgtype.UUID{Bytes: id.Bytes(), Valid: true}
-	pool, err := MMS.queries().ReadAccount(ctx, pgID)
+	_, err = MMS.readActiveSociety(ctx, details.SocietyID.Bytes)
 	if err != nil {
-		panic(fmt.Sprintf(
-			"invariant violation: %s liquidity pool missing in postgres: %v",
-			label,
-			err,
-		))
+		if errors.Is(err, ErrSocietyArchived) {
+			return db.Account{}, constants.TransactionSocietyArchived, err
+		}
+		return db.Account{}, constants.TransactionInternalError,
+			fmt.Errorf("read society for %s account: %w", role, err)
 	}
-	return pool
+	return details, constants.TransactionSuccess, nil
 }
 
 func (MMS MoneyModuleService) sameLedgerTransfer(
@@ -447,13 +621,11 @@ func (MMS MoneyModuleService) sameLedgerTransfer(
 	payer, payee [16]byte,
 	amount uint64,
 	expectedType db.AccountType,
-	ledger uint32,
-	code uint16,
 ) ([16]byte, constants.TransactionStatus, error) {
 	if status, err := validateTransferArgs(payer, payee, amount); err != nil {
 		return [16]byte{}, status, err
 	}
-	status, err := MMS.validateAccount(
+	payerAccount, status, err := MMS.validateAccount(
 		ctx,
 		payer,
 		expectedType,
@@ -464,7 +636,7 @@ func (MMS MoneyModuleService) sameLedgerTransfer(
 	if err != nil {
 		return [16]byte{}, status, err
 	}
-	status, err = MMS.validateAccount(
+	payeeAccount, status, err := MMS.validateAccount(
 		ctx,
 		payee,
 		expectedType,
@@ -475,6 +647,14 @@ func (MMS MoneyModuleService) sameLedgerTransfer(
 	if err != nil {
 		return [16]byte{}, status, err
 	}
+	if payerAccount.SocietyID.Bytes != payeeAccount.SocietyID.Bytes {
+		return [16]byte{}, constants.TransactionSocietyMismatch, ErrSocietyMismatch
+	}
+	society, err := MMS.readActiveSociety(ctx, payerAccount.SocietyID.Bytes)
+	if err != nil {
+		return [16]byte{}, constants.TransactionInternalError, err
+	}
+	ledger, code := societyLedger(society, expectedType)
 
 	txID := tb.ID()
 	status, err = MMS.executeTransfers([]tb.Transfer{
@@ -497,9 +677,9 @@ func (MMS MoneyModuleService) sameLedgerTransfer(
 // Helper to transfer between two ledgers
 func (MMS MoneyModuleService) crossLedgerTransfer(
 	ctx context.Context,
-	from ledgerEndpoint,
-	to ledgerEndpoint,
+	fromID, toID [16]byte,
 	amount uint64,
+	fromType, toType db.AccountType,
 ) ([16]byte, constants.TransactionStatus, error) {
 	// In TigerBeetle, accounts cannot transfer to accounts on other ledgers.
 	// Each ledger has a dedicated "liquidity pool" account acting as a bridge.
@@ -507,13 +687,13 @@ func (MMS MoneyModuleService) crossLedgerTransfer(
 	// we begin by transferring A into ledger 1's liquidity pool; if valid,
 	// we transfer from ledger 2's liquidity pool into B.
 	// If either transfer is invalid, TigerBeetle rolls back both atomically.
-	if status, err := validateTransferArgs(from.id, to.id, amount); err != nil {
+	if status, err := validateTransferArgs(fromID, toID, amount); err != nil {
 		return [16]byte{}, status, err
 	}
-	status, err := MMS.validateAccount(
+	fromAccount, status, err := MMS.validateAccount(
 		ctx,
-		from.id,
-		from.typ,
+		fromID,
+		fromType,
 		"payer",
 		constants.TransactionPayerNotFound,
 		constants.TransactionPayerArchived,
@@ -521,12 +701,10 @@ func (MMS MoneyModuleService) crossLedgerTransfer(
 	if err != nil {
 		return [16]byte{}, status, err
 	}
-	fromPool := MMS.mustReadLiquidityPool(ctx, from.poolID, string(from.typ))
-	toPool := MMS.mustReadLiquidityPool(ctx, to.poolID, string(to.typ))
-	status, err = MMS.validateAccount(
+	toAccount, status, err := MMS.validateAccount(
 		ctx,
-		to.id,
-		to.typ,
+		toID,
+		toType,
 		"payee",
 		constants.TransactionPayeeNotFound,
 		constants.TransactionPayeeArchived,
@@ -534,6 +712,17 @@ func (MMS MoneyModuleService) crossLedgerTransfer(
 	if err != nil {
 		return [16]byte{}, status, err
 	}
+	if fromAccount.SocietyID.Bytes != toAccount.SocietyID.Bytes {
+		return [16]byte{}, constants.TransactionSocietyMismatch, ErrSocietyMismatch
+	}
+	society, err := MMS.readActiveSociety(ctx, fromAccount.SocietyID.Bytes)
+	if err != nil {
+		return [16]byte{}, constants.TransactionInternalError, err
+	}
+	from := societyLedgerEndpoint(society, fromAccount.SocietyID.Bytes, fromID, fromType)
+	to := societyLedgerEndpoint(society, toAccount.SocietyID.Bytes, toID, toType)
+	fromPool := from.poolID
+	toPool := to.poolID
 
 	// Shared logical transaction ID stored in UserData128 on both linked legs
 	// so both TigerBeetle transfers correlate to a single transaction_id.
@@ -542,7 +731,7 @@ func (MMS MoneyModuleService) crossLedgerTransfer(
 		{
 			ID:              tb.ID(),
 			DebitAccountID:  tb.BytesToUint128(from.id),
-			CreditAccountID: tb.BytesToUint128(fromPool.ID.Bytes),
+			CreditAccountID: fromPool,
 			Amount:          tb.ToUint128(amount),
 			UserData128:     txID,
 			Ledger:          from.ledger,
@@ -552,7 +741,7 @@ func (MMS MoneyModuleService) crossLedgerTransfer(
 		},
 		{
 			ID:              tb.ID(),
-			DebitAccountID:  tb.BytesToUint128(toPool.ID.Bytes),
+			DebitAccountID:  toPool,
 			CreditAccountID: tb.BytesToUint128(to.id),
 			Amount:          tb.ToUint128(amount),
 			UserData128:     txID,
@@ -564,6 +753,78 @@ func (MMS MoneyModuleService) crossLedgerTransfer(
 		return [16]byte{}, status, err
 	}
 	return txID.Bytes(), status, nil
+}
+
+func societyLedger(society db.Society, accountType db.AccountType) (uint32, uint16) {
+	if accountType == db.AccountTypeVIRTUAL {
+		return uint32(society.VirtualLedgerID), constants.VirtualAccountCode
+	}
+	return uint32(society.RealLedgerID), constants.RealAccountCode
+}
+
+func societyLedgerEndpoint(
+	society db.Society,
+	societyID [16]byte,
+	id [16]byte,
+	accountType db.AccountType,
+) ledgerEndpoint {
+	ledger, code := societyLedger(society, accountType)
+	poolRole := "real-liquidity"
+	if accountType == db.AccountTypeVIRTUAL {
+		poolRole = "virtual-liquidity"
+	}
+	return ledgerEndpoint{
+		id:     id,
+		ledger: ledger,
+		code:   code,
+		poolID: constants.GetSocietySystemAccountID(societyID, poolRole),
+	}
+}
+
+func (MMS MoneyModuleService) rootTransfer(
+	ctx context.Context,
+	accountID [16]byte,
+	amount uint64,
+	rootPays bool,
+) ([16]byte, constants.TransactionStatus, error) {
+	if amount == 0 {
+		return [16]byte{}, constants.TransactionInvalidAmount,
+			errors.New("transfer amount must be greater than zero")
+	}
+	account, txStatus, err := MMS.validateAccount(
+		ctx,
+		accountID,
+		db.AccountTypeREAL,
+		"account",
+		constants.TransactionAccountNotFound,
+		constants.TransactionAccountArchived,
+	)
+	if err != nil {
+		return [16]byte{}, txStatus, err
+	}
+	society, err := MMS.readActiveSociety(ctx, account.SocietyID.Bytes)
+	if err != nil {
+		return [16]byte{}, constants.TransactionInternalError, err
+	}
+	worldID := constants.GetSocietySystemAccountID(account.SocietyID.Bytes, "world")
+	debitID, creditID := tb.BytesToUint128(accountID), worldID
+	if rootPays {
+		debitID, creditID = worldID, tb.BytesToUint128(accountID)
+	}
+	txID := tb.ID()
+	txStatus, err = MMS.executeTransfers([]tb.Transfer{{
+		ID:              txID,
+		DebitAccountID:  debitID,
+		CreditAccountID: creditID,
+		Amount:          tb.ToUint128(amount),
+		UserData128:     txID,
+		Ledger:          uint32(society.RealLedgerID),
+		Code:            constants.RealAccountCode,
+	}})
+	if err != nil {
+		return [16]byte{}, txStatus, err
+	}
+	return txID.Bytes(), txStatus, nil
 }
 
 func (MMS MoneyModuleService) executeTransfers(
