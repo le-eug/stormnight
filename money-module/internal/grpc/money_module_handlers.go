@@ -34,8 +34,27 @@ func societyResponse(societyID [16]byte, name string, archived bool) *pb.Society
 	}
 }
 
-func societyError(err error) error {
+// contextError reports a timed-out or cancelled call (for example a TigerBeetle
+// call that hit its deadline) with the matching gRPC code. The outcome of such
+// a call is unknown, so it must not be reported as a retry-safe code.
+func contextError(err error) (error, bool) {
 	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return status.Error(codes.DeadlineExceeded, err.Error()), true
+	case errors.Is(err, context.Canceled):
+		return status.Error(codes.Canceled, err.Error()), true
+	default:
+		return nil, false
+	}
+}
+
+func societyError(err error) error {
+	if ctxErr, ok := contextError(err); ok {
+		return ctxErr
+	}
+	switch {
+	case errors.Is(err, service.ErrNameTooLong):
+		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, service.ErrSocietyNotFound):
 		return status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, service.ErrSocietyArchived):
@@ -46,7 +65,12 @@ func societyError(err error) error {
 }
 
 func bankDetailsError(err error) error {
+	if ctxErr, ok := contextError(err); ok {
+		return ctxErr
+	}
 	switch {
+	case errors.Is(err, service.ErrBankDetailsExist):
+		return status.Error(codes.AlreadyExists, "bank details already exist for account")
 	case errors.Is(err, service.ErrInvalidBankDetails),
 		errors.Is(err, service.ErrBankDetailsAccountIsBudget):
 		return status.Error(codes.InvalidArgument, "invalid bank details or account")
@@ -403,6 +427,9 @@ func toProtoStatus(txStatus constants.TransactionStatus) pb.Status {
 }
 
 func toGRPCError(txStatus constants.TransactionStatus, err error) error {
+	if ctxErr, ok := contextError(err); ok {
+		return ctxErr
+	}
 	switch txStatus {
 	case constants.TransactionInvalidAmount,
 		constants.TransactionSameAccount,

@@ -313,6 +313,14 @@ func (s *Server) executeJob(job rpcJob) (res rpcResult) {
 		}()
 	}
 
+	// The request may have waited in the job queue past its deadline, or the
+	// client may have reset the stream. Running it anyway would spend worker
+	// time on a response nobody will read and slow down every live request.
+	if err := job.ctx.Err(); err != nil {
+		res.st = status.FromContextError(err)
+		return res
+	}
+
 	dec := func(v any) error {
 		msg, ok := v.(proto.Message)
 		if !ok {

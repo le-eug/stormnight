@@ -1,4 +1,6 @@
-FROM ghcr.io/tigerbeetle/tigerbeetle:latest
+# Pinned to match github.com/tigerbeetle/tigerbeetle-go in money-module/go.mod:
+# TigerBeetle rejects clients from a different release.
+FROM ghcr.io/tigerbeetle/tigerbeetle:0.17.9
 
 # Clear the inherited ENTRYPOINT
 ENTRYPOINT []

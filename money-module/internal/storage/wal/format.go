@@ -56,6 +56,8 @@ const (
 var (
 	ErrCorruptHeader = errors.New("wal: corrupt file header")
 	ErrCorruptRecord = errors.New("wal: corrupt or truncated record")
+
+	errTornRewrite = errors.New("wal: interrupted in-place shred")
 )
 
 // encodeRecord appends a framed binary WAL record to dst and returns the
@@ -129,6 +131,14 @@ func decodeRecordAt(data []byte, fileOffset int64) (decodedRecord, error) {
 	_, _ = h.Write(data[1:8])
 	_, _ = h.Write(data[recordHeaderSize:totalLen])
 	if h.Sum32() != wantCRC {
+		if op == OpShredded || op == OpPutBankDetails {
+			// Bank ciphertext records are the only ones rewritten in place
+			// (shredding keeps magic, flags and length identical), so a CRC
+			// mismatch here is an interrupted shred, not a torn tail. Report the
+			// length so replay can step over it instead of truncating the file.
+			return decodedRecord{op: op, offset: fileOffset, payloadLen: payloadLen, totalLen: totalLen},
+				fmt.Errorf("%w at offset %d", errTornRewrite, fileOffset)
+		}
 		return decodedRecord{}, fmt.Errorf("%w: crc mismatch at offset %d", ErrCorruptRecord, fileOffset)
 	}
 	return decodedRecord{

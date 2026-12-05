@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -85,6 +86,21 @@ func init_tb() (tb.Client, error) {
 	return client, nil
 }
 
+// tigerBeetleTimeoutFromEnv reads MM_TB_TIMEOUT_MS; unset or invalid values
+// fall back to service.DefaultTigerBeetleTimeout.
+func tigerBeetleTimeoutFromEnv() time.Duration {
+	raw := strings.TrimSpace(os.Getenv("MM_TB_TIMEOUT_MS"))
+	if raw == "" {
+		return service.DefaultTigerBeetleTimeout
+	}
+	ms, err := strconv.Atoi(raw)
+	if err != nil || ms <= 0 {
+		log.Printf("ignoring invalid MM_TB_TIMEOUT_MS=%q; using %s", raw, service.DefaultTigerBeetleTimeout)
+		return service.DefaultTigerBeetleTimeout
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
 func main() {
 	initCtx, cancel := ctx.WithTimeout(ctx.Background(), 10*time.Second)
 	defer cancel()
@@ -120,6 +136,7 @@ func main() {
 		Tb:                tbClient,
 		Queries:           accountRepo,
 		BankEncryptionKey: bankEncryptionKey,
+		TbTimeout:         tigerBeetleTimeoutFromEnv(),
 	}
 
 	handler := &handlers.MoneyModuleHandler{

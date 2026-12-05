@@ -6,6 +6,7 @@ import (
 
 	db "money-module/db/postgres/generated"
 	constants "money-module/internal/config"
+	"money-module/internal/service"
 	"money-module/internal/storage/wal"
 
 	"github.com/jackc/pgx/v5"
@@ -155,7 +156,11 @@ func (r *WALAccountRepository) ArchiveSociety(ctx context.Context, id pgtype.UUI
 // --- Encrypted Bank Details (APP 11.1 Audit + APP 11.2 Physical Shredding) ---
 
 func (r *WALAccountRepository) CreateBankDetails(ctx context.Context, arg db.CreateBankDetailsParams) error {
-	return r.store.CreateBankDetails(ctx, arg.AccountID.Bytes, arg.EncryptedDetails, tb.ID().Bytes())
+	err := r.store.CreateBankDetails(ctx, arg.AccountID.Bytes, arg.EncryptedDetails, tb.ID().Bytes())
+	if errors.Is(err, wal.ErrAlreadyExists) {
+		return service.ErrAlreadyExists
+	}
+	return err
 }
 
 func (r *WALAccountRepository) ReadBankDetails(ctx context.Context, accountID pgtype.UUID) (db.BankDetails, error) {

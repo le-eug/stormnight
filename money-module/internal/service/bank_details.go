@@ -25,7 +25,12 @@ var (
 	ErrBankDetailsAccountIsBudget = errors.New("bank details require a real account")
 	ErrBankAccountArchived        = errors.New("account is archived")
 	ErrBankSocietyArchived        = errors.New("society is archived")
+	ErrBankDetailsExist           = errors.New("bank details already exist")
 )
+
+// maxAccountHolderNameBytes keeps the encrypted record well inside the store's
+// per-record limit even after JSON escaping, which can expand input up to 6x.
+const maxAccountHolderNameBytes = 1024
 
 type bankDetailsPayload struct {
 	BSB               string `json:"bsb"`
@@ -54,6 +59,9 @@ func (MMS MoneyModuleService) CreateBankDetails(
 		AccountID:        pgtype.UUID{Bytes: accountID, Valid: true},
 		EncryptedDetails: encrypted,
 	}); err != nil {
+		if errors.Is(err, ErrAlreadyExists) {
+			return nil, ErrBankDetailsExist
+		}
 		return nil, fmt.Errorf("create bank details: %w", err)
 	}
 	return bankDetailsResponse(accountID, payload), nil
@@ -155,7 +163,8 @@ func validateBankDetails(
 ) (bankDetailsPayload, error) {
 	normalizedBSB, ok := normalizeBSB(bsb)
 	if !ok || !validAccountNumber(accountNumber) ||
-		strings.TrimSpace(accountHolderName) == "" {
+		strings.TrimSpace(accountHolderName) == "" ||
+		len(accountHolderName) > maxAccountHolderNameBytes {
 		return bankDetailsPayload{}, ErrInvalidBankDetails
 	}
 	return bankDetailsPayload{

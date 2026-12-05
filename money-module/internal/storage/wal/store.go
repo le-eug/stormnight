@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,10 +14,25 @@ import (
 )
 
 var (
-	ErrNotFound      = errors.New("wal: record not found")
-	ErrAlreadyExists = errors.New("wal: record already exists")
-	ErrClosed        = errors.New("wal: store is closed")
+	ErrNotFound       = errors.New("wal: record not found")
+	ErrAlreadyExists  = errors.New("wal: record already exists")
+	ErrClosed         = errors.New("wal: store is closed")
+	ErrRecordTooLarge = errors.New("wal: record exceeds size limit")
 )
+
+// MaxStringBytes is the largest name/description the binary record format can
+// encode (16-bit length prefix). Longer strings must be rejected before they
+// are written, otherwise the record cannot be replayed on restart.
+const MaxStringBytes = 1<<16 - 1
+
+func checkStrings(values ...string) error {
+	for _, v := range values {
+		if len(v) > MaxStringBytes {
+			return fmt.Errorf("%w: string of %d bytes (max %d)", ErrRecordTooLarge, len(v), MaxStringBytes)
+		}
+	}
+	return nil
+}
 
 const (
 	maxGroupCommitBatch     = 1024
@@ -281,6 +297,9 @@ func (s *Store) commitSlice(fw fileWriter, sub []writeRequest, batchBuf []byte) 
 
 	for _, req := range sub {
 		ops, reqShreds, apply, err := req.prepare()
+		if err == nil {
+			err = checkPayloadSizes(ops)
+		}
 		if err != nil {
 			req.done <- err
 			continue
@@ -306,32 +325,31 @@ func (s *Store) commitSlice(fw fileWriter, sub []writeRequest, batchBuf []byte) 
 		return batchBuf
 	}
 
-	// 1. Physically zero any shredded records at their original file offsets.
-	for _, sp := range shreds {
-		zeros := encodeShreddedRecord(sp.payloadLen)
-		if err := fw.WriteAt(sp.offset, zeros); err != nil {
-			for _, p := range prepared {
-				p.req.done <- err
-			}
-			return batchBuf
+	fail := func(err error) []byte {
+		for _, p := range prepared {
+			p.req.done <- err
 		}
+		return batchBuf
 	}
 
-	// 2. Append all new records + fdatasync via io_uring linked OP_WRITE + OP_FSYNC.
+	// 1. Append all new records + fdatasync via io_uring linked OP_WRITE + OP_FSYNC.
+	// This must be durable before any shredding: if we zeroed the previous bank
+	// ciphertext first, a failed append or a crash in between would lose the
+	// bank details entirely.
 	if len(batchBuf) > 0 {
 		if err := fw.WriteSyncAt(s.fileOffset, batchBuf); err != nil {
-			for _, p := range prepared {
-				p.req.done <- err
-			}
-			return batchBuf
+			return fail(err)
 		}
 		s.fileOffset += int64(len(batchBuf))
-	} else if len(shreds) > 0 {
-		if err := fw.Sync(); err != nil {
-			for _, p := range prepared {
-				p.req.done <- err
-			}
-			return batchBuf
+	}
+
+	// 2. Physically zero superseded/deleted records at their original offsets.
+	// The new records are already durable, so a shred failure must not fail the
+	// request: memory has to match disk. Any span left intact is shredded again
+	// by replay on the next startup (see initAndReplay).
+	if len(shreds) > 0 {
+		if err := shredSpans(fw, shreds); err != nil {
+			log.Printf("wal: deferred shredding of %d superseded record(s) to next startup: %v", len(shreds), err)
 		}
 	}
 
@@ -376,10 +394,22 @@ func (s *Store) initAndReplay(f *os.File, fw fileWriter) error {
 	}
 
 	off := int64(fileHeaderSize)
+	var reshred []recordSpan
 	for off < int64(len(raw)) {
 		rec, decErr := decodeRecordAt(raw[off:], off)
+		if errors.Is(decErr, errTornRewrite) {
+			// A crash interrupted an in-place shred. The record was superseded or
+			// deleted by a later durable record, so skip it and finish zeroing it.
+			reshred = append(reshred, recordSpan{offset: off, payloadLen: rec.payloadLen})
+			off += int64(rec.totalLen)
+			continue
+		}
 		if decErr != nil {
-			// Truncate torn/incomplete tail left by an abrupt crash.
+			// Torn/incomplete tail left by an abrupt crash. Keep a copy of the
+			// discarded bytes so nothing is lost silently, then truncate.
+			if err := s.preserveDiscardedTail(raw[off:], off); err != nil {
+				return err
+			}
 			if err := fw.Truncate(off); err != nil {
 				return fmt.Errorf("wal truncate torn tail at %d: %w", off, err)
 			}
@@ -388,25 +418,63 @@ func (s *Store) initAndReplay(f *os.File, fw fileWriter) error {
 			}
 			break
 		}
-		if err := s.applyReplayedRecord(rec); err != nil {
+		superseded, err := s.applyReplayedRecord(rec)
+		if err != nil {
 			return fmt.Errorf("wal replay offset %d: %w", off, err)
 		}
+		reshred = append(reshred, superseded...)
 		off += int64(rec.totalLen)
 	}
 
 	s.fileOffset = off
+	if len(reshred) > 0 {
+		if err := shredSpans(fw, reshred); err != nil {
+			return fmt.Errorf("wal re-shred %d record(s): %w", len(reshred), err)
+		}
+	}
 	return nil
 }
 
-func (s *Store) applyReplayedRecord(rec decodedRecord) error {
+func (s *Store) preserveDiscardedTail(tail []byte, off int64) error {
+	backup := fmt.Sprintf("%s.discarded-%d", s.path, time.Now().UnixNano())
+	if err := os.WriteFile(backup, tail, 0o600); err != nil {
+		return fmt.Errorf("wal preserve %d unreadable bytes at offset %d: %w", len(tail), off, err)
+	}
+	log.Printf("wal: discarded %d unreadable bytes at offset %d (copy kept at %s)", len(tail), off, backup)
+	return nil
+}
+
+func shredSpans(fw fileWriter, spans []recordSpan) error {
+	for _, sp := range spans {
+		if err := fw.WriteAt(sp.offset, encodeShreddedRecord(sp.payloadLen)); err != nil {
+			return err
+		}
+	}
+	return fw.Sync()
+}
+
+func checkPayloadSizes(ops []pendingOp) error {
+	for _, op := range ops {
+		if len(op.payload) > maxRecordPayload {
+			return fmt.Errorf("%w: payload of %d bytes (max %d)", ErrRecordTooLarge, len(op.payload), maxRecordPayload)
+		}
+	}
+	return nil
+}
+
+// applyReplayedRecord rebuilds in-memory state from one record. It returns the
+// spans of bank ciphertext records that this record supersedes; those should
+// already be shredded on disk, and any that are not get shredded after replay.
+func (s *Store) applyReplayedRecord(rec decodedRecord) ([]recordSpan, error) {
+	var superseded []recordSpan
 	switch rec.op {
 	case OpShredded:
-		return nil
+		return nil, nil
 
 	case OpCreateSociety:
 		id, realLedger, virtualLedger, name, err := decodeCreateSociety(rec.payload)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		s.societies[id] = &SocietyRecord{
 			ID:              id,
@@ -424,7 +492,7 @@ func (s *Store) applyReplayedRecord(rec decodedRecord) error {
 	case OpArchiveSociety:
 		id, ts, err := decodeIDTimestamp(rec.payload)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if soc, ok := s.societies[id]; ok {
 			soc.IsArchived = true
@@ -434,7 +502,7 @@ func (s *Store) applyReplayedRecord(rec decodedRecord) error {
 	case OpCreateAccount:
 		id, socID, ownerID, accType, ownerType, name, err := decodeCreateAccount(rec.payload)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if _, exists := s.accounts[id]; !exists && socID != ([16]byte{}) {
 			s.societyAccounts[socID] = append(s.societyAccounts[socID], id)
@@ -451,7 +519,7 @@ func (s *Store) applyReplayedRecord(rec decodedRecord) error {
 	case OpUpdateAccount:
 		id, ownerID, ownerType, name, err := decodeUpdateAccount(rec.payload)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if acc, ok := s.accounts[id]; ok {
 			acc.OwnerID = ownerID
@@ -462,7 +530,7 @@ func (s *Store) applyReplayedRecord(rec decodedRecord) error {
 	case OpArchiveAccount:
 		id, ts, err := decodeIDTimestamp(rec.payload)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if acc, ok := s.accounts[id]; ok {
 			acc.IsArchived = true
@@ -472,26 +540,28 @@ func (s *Store) applyReplayedRecord(rec decodedRecord) error {
 	case OpPutBankDetails:
 		accountID, ct, err := decodePutBankDetails(rec.payload)
 		if err != nil {
-			return err
+			return nil, err
 		}
+		superseded = s.bankSpans[accountID]
 		s.bankDetails[accountID] = ct
-		s.bankSpans[accountID] = append(s.bankSpans[accountID], recordSpan{
+		s.bankSpans[accountID] = []recordSpan{{
 			offset:     rec.offset,
 			payloadLen: rec.payloadLen,
-		})
+		}}
 
 	case OpDelBankDetails:
 		accountID, _, err := decodeIDTimestamp(rec.payload)
 		if err != nil {
-			return err
+			return nil, err
 		}
+		superseded = s.bankSpans[accountID]
 		delete(s.bankDetails, accountID)
 		delete(s.bankSpans, accountID)
 
 	case OpBankAudit:
 		id, accountID, action, ts, err := decodeBankAudit(rec.payload)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		s.bankAudits = append(s.bankAudits, BankAuditRecord{
 			ID:        id,
@@ -503,7 +573,7 @@ func (s *Store) applyReplayedRecord(rec decodedRecord) error {
 	case OpRecordTransfer:
 		txID, socID, sender, receiver, txType, desc, err := decodeRecordTransfer(rec.payload)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		s.societyTransfers[socID] = append(s.societyTransfers[socID], TransferRecord{
 			TransferID:   txID,
@@ -514,7 +584,7 @@ func (s *Store) applyReplayedRecord(rec decodedRecord) error {
 			Description:  desc,
 		})
 	}
-	return nil
+	return superseded, nil
 }
 
 func (s *Store) submitWrite(ctx context.Context, req writeRequest) error {
@@ -539,6 +609,9 @@ func (s *Store) submitWrite(ctx context.Context, req writeRequest) error {
 
 // SeedSociety inserts a society with explicit ledger IDs idempotently.
 func (s *Store) SeedSociety(ctx context.Context, rec SocietyRecord) error {
+	if err := checkStrings(rec.Name); err != nil {
+		return err
+	}
 	return s.submitWrite(ctx, writeRequest{
 		key: entityKey{kind: entitySociety, id: rec.ID},
 		prepare: func() ([]pendingOp, []recordSpan, func([]recordSpan), error) {
@@ -565,6 +638,9 @@ func (s *Store) SeedSociety(ctx context.Context, rec SocietyRecord) error {
 }
 
 func (s *Store) CreateSociety(ctx context.Context, id [16]byte, name string) (SocietyRecord, error) {
+	if err := checkStrings(name); err != nil {
+		return SocietyRecord{}, err
+	}
 	var out SocietyRecord
 	err := s.submitWrite(ctx, writeRequest{
 		key: entityKey{kind: entitySociety, id: id},
@@ -634,6 +710,9 @@ func (s *Store) ArchiveSociety(ctx context.Context, id [16]byte) (SocietyRecord,
 // SeedAccount inserts an account idempotently (no-op if id already exists).
 // Used at startup to seed the permanent TigerBeetle system accounts.
 func (s *Store) SeedAccount(ctx context.Context, rec AccountRecord) error {
+	if err := checkStrings(rec.AccountName); err != nil {
+		return err
+	}
 	return s.submitWrite(ctx, writeRequest{
 		key: entityKey{kind: entityAccount, id: rec.ID},
 		prepare: func() ([]pendingOp, []recordSpan, func([]recordSpan), error) {
@@ -660,6 +739,9 @@ func (s *Store) SeedAccount(ctx context.Context, rec AccountRecord) error {
 }
 
 func (s *Store) CreateAccount(ctx context.Context, rec AccountRecord) error {
+	if err := checkStrings(rec.AccountName); err != nil {
+		return err
+	}
 	return s.submitWrite(ctx, writeRequest{
 		key: entityKey{kind: entityAccount, id: rec.ID},
 		prepare: func() ([]pendingOp, []recordSpan, func([]recordSpan), error) {
@@ -698,6 +780,9 @@ func (s *Store) ReadAccount(id [16]byte) (AccountRecord, error) {
 }
 
 func (s *Store) UpdateAccount(ctx context.Context, id, ownerID [16]byte, ownerType uint8, name string) error {
+	if err := checkStrings(name); err != nil {
+		return err
+	}
 	return s.submitWrite(ctx, writeRequest{
 		key: entityKey{kind: entityAccount, id: id},
 		prepare: func() ([]pendingOp, []recordSpan, func([]recordSpan), error) {
@@ -959,6 +1044,9 @@ func (s *Store) ListBankAudits(accountID [16]byte) []BankAuditRecord {
 // --- Society Transfer Index ---
 
 func (s *Store) RecordTransfer(ctx context.Context, rec TransferRecord) error {
+	if err := checkStrings(rec.Description); err != nil {
+		return err
+	}
 	return s.submitWrite(ctx, writeRequest{
 		key: entityKey{kind: entityTx, id: rec.TransferID},
 		prepare: func() ([]pendingOp, []recordSpan, func([]recordSpan), error) {

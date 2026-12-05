@@ -522,16 +522,17 @@ func TestReadAccount(t *testing.T) {
 		}
 	})
 
-	t.Run("unsupported owner type panics", func(t *testing.T) {
+	t.Run("system account owner type reads as not found", func(t *testing.T) {
 		store := newFakeAccountStore()
 		acc := makeAccount(id, db.AccountTypeREAL, false)
 		acc.OwnerType = db.OwnerTypePLATFORM
 		store.accounts[id] = acc
 		svc := MoneyModuleService{Queries: store}
 
-		assertPanics(t, func() {
-			_, _, _, _, _, _ = svc.ReadAccount(ctx, id, constants.ACCOUNT)
-		})
+		_, _, _, _, _, err := svc.ReadAccount(ctx, id, constants.ACCOUNT)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("expected not-found error for system account, got %v", err)
+		}
 	})
 }
 

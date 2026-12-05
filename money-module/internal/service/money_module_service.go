@@ -7,6 +7,7 @@ import (
 	db "money-module/db/postgres/generated"
 	"strings"
 	"sync"
+	"time"
 
 	pb "warchest/protos/mm_pb"
 
@@ -38,6 +39,8 @@ type MoneyModuleService struct {
 	Pg                *pgxpool.Pool
 	Queries           AccountStore
 	BankEncryptionKey []byte
+	// TbTimeout bounds each TigerBeetle call; zero means DefaultTigerBeetleTimeout.
+	TbTimeout time.Duration
 }
 
 var (
@@ -45,7 +48,14 @@ var (
 	ErrSocietyArchived    = errors.New("society is archived")
 	ErrSocietyMismatch    = errors.New("wallets belong to different societies")
 	ErrWalletWrongType    = errors.New("wallet has unexpected account type")
+	ErrNameTooLong        = fmt.Errorf("name exceeds %d bytes", MaxNameBytes)
+	ErrAlreadyExists      = errors.New("record already exists")
 )
+
+// MaxNameBytes caps society and wallet names. Names are persisted with a
+// 16-bit length prefix, so the store cannot hold anything longer; the limit is
+// enforced here so oversize input is rejected as InvalidArgument up front.
+const MaxNameBytes = 4096
 
 func (MMS MoneyModuleService) queries() AccountStore {
 	if MMS.Queries != nil {
@@ -151,6 +161,9 @@ func (MMS MoneyModuleService) CreateWalletForSociety(
 	accountType constants.AccountType,
 	societyID [16]byte,
 ) error {
+	if len(name) > MaxNameBytes {
+		return ErrNameTooLong
+	}
 	society, err := MMS.readActiveSociety(ctx, societyID)
 	if err != nil {
 		return err
@@ -202,7 +215,10 @@ func (MMS MoneyModuleService) CreateWalletForSociety(
 		Code:   code,
 		Flags:  tb.AccountFlags{DebitsMustNotExceedCredits: true}.ToUint16(),
 	}
-	results, err := MMS.Tb.CreateAccounts([]tb.Account{newAccount})
+	results, err := callTigerBeetle(ctx, MMS.TbTimeout, "create account",
+		func() ([]tb.CreateAccountResult, error) {
+			return MMS.Tb.CreateAccounts([]tb.Account{newAccount})
+		})
 	if err != nil {
 		return err
 	}
@@ -221,6 +237,9 @@ func (MMS MoneyModuleService) CreateSociety(
 	if strings.TrimSpace(name) == "" {
 		return db.Society{}, errors.New("society name cannot be empty")
 	}
+	if len(name) > MaxNameBytes {
+		return db.Society{}, ErrNameTooLong
+	}
 	id := tb.ID().Bytes()
 	society, err := MMS.queries().CreateSociety(ctx, db.CreateSocietyParams{
 		ID:   pgtype.UUID{Bytes: id, Valid: true},
@@ -229,7 +248,7 @@ func (MMS MoneyModuleService) CreateSociety(
 	if err != nil {
 		return db.Society{}, fmt.Errorf("create society: %w", err)
 	}
-	if err := MMS.createSocietySystemAccounts(society); err != nil {
+	if err := MMS.createSocietySystemAccounts(ctx, society); err != nil {
 		return db.Society{}, err
 	}
 	return society, nil
@@ -260,7 +279,10 @@ func (MMS MoneyModuleService) ArchiveSociety(
 	return MMS.queries().ReadSociety(ctx, pgID)
 }
 
-func (MMS MoneyModuleService) createSocietySystemAccounts(society db.Society) error {
+func (MMS MoneyModuleService) createSocietySystemAccounts(
+	ctx context.Context,
+	society db.Society,
+) error {
 	societyID := society.ID.Bytes
 	accounts := []tb.Account{
 		{
@@ -279,7 +301,8 @@ func (MMS MoneyModuleService) createSocietySystemAccounts(society db.Society) er
 			Code:   constants.VirtualAccountCode,
 		},
 	}
-	results, err := MMS.Tb.CreateAccounts(accounts)
+	results, err := callTigerBeetle(ctx, MMS.TbTimeout, "create society accounts",
+		func() ([]tb.CreateAccountResult, error) { return MMS.Tb.CreateAccounts(accounts) })
 	if err != nil {
 		return fmt.Errorf("initialize TigerBeetle accounts for society %x: %w", societyID, err)
 	}
@@ -320,16 +343,17 @@ func (MMS MoneyModuleService) readActiveSociety(
 	return society, nil
 }
 
-// helper to convert from repo type -> handler type
-// probably shouldn't exist but we ball
-func toProtoOwnerType(t db.OwnerType) pb.OwnerType {
+// toProtoOwnerType converts a stored owner type to the API enum. Platform and
+// world owners belong to internal system accounts, which the API has no enum
+// value for, so they report ok=false.
+func toProtoOwnerType(t db.OwnerType) (pb.OwnerType, bool) {
 	switch t {
 	case db.OwnerTypeUSER:
-		return pb.OwnerType_USER
+		return pb.OwnerType_USER, true
 	case db.OwnerTypeORGANISATION:
-		return pb.OwnerType_ORG
+		return pb.OwnerType_ORG, true
 	default:
-		panic("unsupported owner type: " + t)
+		return pb.OwnerType_USER, false
 	}
 }
 
@@ -363,8 +387,14 @@ func (MMS MoneyModuleService) ReadWallet(
 		return pb.OwnerType_USER, nil, walletType, "", false, [16]byte{},
 			fmt.Errorf("%w: wallet %x", ErrWalletWrongType, uuid)
 	}
+	ownerType, ok := toProtoOwnerType(account.OwnerType)
+	if !ok {
+		// Internal system accounts are not exposed through the wallet API.
+		return pb.OwnerType_USER, nil, walletType, "", false, [16]byte{},
+			fmt.Errorf("wallet %x is a system account: %w", uuid, pgx.ErrNoRows)
+	}
 	ownerID := &pb.UUID{Value: account.OwnerID.Bytes[:]}
-	return toProtoOwnerType(account.OwnerType),
+	return ownerType,
 		ownerID,
 		walletType,
 		account.AccountName,
@@ -502,14 +532,7 @@ func (MMS MoneyModuleService) GetAllSocietyTransfers(
 	perAccount := make([][]tb.Transfer, len(accounts))
 	if len(accounts) <= 1 {
 		for i, account := range accounts {
-			transfers, err := MMS.Tb.GetAccountTransfers(tb.AccountFilter{
-				AccountID: tb.BytesToUint128(account.ID.Bytes),
-				Limit:     8189,
-				Flags: tb.AccountFilterFlags{
-					Debits:  true,
-					Credits: true,
-				}.ToUint32(),
-			})
+			transfers, err := MMS.fetchAccountTransfers(ctx, account.ID.Bytes)
 			if err != nil {
 				return nil, constants.TransactionInternalError,
 					fmt.Errorf("fetch transfers for society account %x: %w", account.ID.Bytes, err)
@@ -530,14 +553,7 @@ func (MMS MoneyModuleService) GetAllSocietyTransfers(
 			go func(idx int, accID [16]byte) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				transfers, err := MMS.Tb.GetAccountTransfers(tb.AccountFilter{
-					AccountID: tb.BytesToUint128(accID),
-					Limit:     8189,
-					Flags: tb.AccountFilterFlags{
-						Debits:  true,
-						Credits: true,
-					}.ToUint32(),
-				})
+				transfers, err := MMS.fetchAccountTransfers(ctx, accID)
 				if err != nil {
 					errMu.Lock()
 					if firstErr == nil {
@@ -604,20 +620,31 @@ func (MMS MoneyModuleService) getAccountTransfers(
 		return nil, status, err
 	}
 
-	transfers, err := MMS.Tb.GetAccountTransfers(tb.AccountFilter{
-		AccountID: tb.BytesToUint128(id),
-		Limit:     8189,
-		Flags: tb.AccountFilterFlags{
-			Debits:  true,
-			Credits: true,
-		}.ToUint32(),
-	})
+	transfers, err := MMS.fetchAccountTransfers(ctx, id)
 	if err != nil {
 		return nil,
 			constants.TransactionInternalError,
 			fmt.Errorf("failed to fetch %s transfers: %w", role, err)
 	}
 	return transfers, constants.TransactionSuccess, nil
+}
+
+// fetchAccountTransfers returns up to TigerBeetle's per-query limit of debits
+// and credits for one account, bounded by TbTimeout.
+func (MMS MoneyModuleService) fetchAccountTransfers(
+	ctx context.Context,
+	id [16]byte,
+) ([]tb.Transfer, error) {
+	filter := tb.AccountFilter{
+		AccountID: tb.BytesToUint128(id),
+		Limit:     8189,
+		Flags: tb.AccountFilterFlags{
+			Debits:  true,
+			Credits: true,
+		}.ToUint32(),
+	}
+	return callTigerBeetle(ctx, MMS.TbTimeout, "get account transfers",
+		func() ([]tb.Transfer, error) { return MMS.Tb.GetAccountTransfers(filter) })
 }
 
 // helper to validate that a transfer has valid arguments
@@ -724,7 +751,7 @@ func (MMS MoneyModuleService) sameLedgerTransfer(
 	ledger, code := societyLedger(society, expectedType)
 
 	txID := tb.ID()
-	status, err = MMS.executeTransfers([]tb.Transfer{
+	status, err = MMS.executeTransfers(ctx, []tb.Transfer{
 		{
 			ID:              txID,
 			DebitAccountID:  tb.BytesToUint128(payer),
@@ -794,7 +821,7 @@ func (MMS MoneyModuleService) crossLedgerTransfer(
 	// Shared logical transaction ID stored in UserData128 on both linked legs
 	// so both TigerBeetle transfers correlate to a single transaction_id.
 	txID := tb.ID()
-	status, err = MMS.executeTransfers([]tb.Transfer{
+	status, err = MMS.executeTransfers(ctx, []tb.Transfer{
 		{
 			ID:              tb.ID(),
 			DebitAccountID:  tb.BytesToUint128(from.id),
@@ -879,7 +906,7 @@ func (MMS MoneyModuleService) rootTransfer(
 		debitID, creditID = worldID, tb.BytesToUint128(accountID)
 	}
 	txID := tb.ID()
-	txStatus, err = MMS.executeTransfers([]tb.Transfer{{
+	txStatus, err = MMS.executeTransfers(ctx, []tb.Transfer{{
 		ID:              txID,
 		DebitAccountID:  debitID,
 		CreditAccountID: creditID,
@@ -895,9 +922,11 @@ func (MMS MoneyModuleService) rootTransfer(
 }
 
 func (MMS MoneyModuleService) executeTransfers(
+	ctx context.Context,
 	transfers []tb.Transfer,
 ) (constants.TransactionStatus, error) {
-	results, err := MMS.Tb.CreateTransfers(transfers)
+	results, err := callTigerBeetle(ctx, MMS.TbTimeout, "create transfers",
+		func() ([]tb.CreateTransferResult, error) { return MMS.Tb.CreateTransfers(transfers) })
 	if err != nil {
 		return constants.TransactionInternalError,
 			fmt.Errorf("failed to execute tigerbeetle transfer: %w", err)
