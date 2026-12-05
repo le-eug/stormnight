@@ -40,9 +40,10 @@ type MoneyModuleService struct {
 }
 
 var (
-	ErrSocietyNotFound = errors.New("society not found")
-	ErrSocietyArchived = errors.New("society is archived")
-	ErrSocietyMismatch = errors.New("wallets belong to different societies")
+	ErrSocietyNotFound    = errors.New("society not found")
+	ErrSocietyArchived    = errors.New("society is archived")
+	ErrSocietyMismatch    = errors.New("wallets belong to different societies")
+	ErrWalletWrongType    = errors.New("wallet has unexpected account type")
 )
 
 func (MMS MoneyModuleService) queries() AccountStore {
@@ -137,6 +138,18 @@ func (MMS MoneyModuleService) CreateAccountForSociety(
 	accountType constants.AccountType,
 	societyID [16]byte,
 ) error {
+	return MMS.CreateWalletForSociety(ctx, uuid, [16]byte{}, name, ownerType, accountType, societyID)
+}
+
+func (MMS MoneyModuleService) CreateWalletForSociety(
+	ctx context.Context,
+	uuid [16]byte,
+	ownerID [16]byte,
+	name string,
+	ownerType string,
+	accountType constants.AccountType,
+	societyID [16]byte,
+) error {
 	society, err := MMS.readActiveSociety(ctx, societyID)
 	if err != nil {
 		return err
@@ -162,6 +175,7 @@ func (MMS MoneyModuleService) CreateAccountForSociety(
 		AccountType: db.NullAccountType{AccountType: db.AccountTypeREAL, Valid: true},
 		AccountName: name,
 		OwnerType:   pgOwnerType,
+		OwnerID:     pgtype.UUID{Bytes: ownerID, Valid: true},
 		SocietyID:   pgtype.UUID{Bytes: societyID, Valid: true},
 	}
 	ledger := uint32(society.RealLedgerID)
@@ -338,7 +352,7 @@ func (MMS MoneyModuleService) ReadWallet(
 	}
 	if !account.AccountType.Valid || account.AccountType.AccountType != wantType {
 		return pb.OwnerType_USER, nil, walletType, "", false, [16]byte{},
-			fmt.Errorf("wallet %x has unexpected account type", uuid)
+			fmt.Errorf("%w: wallet %x", ErrWalletWrongType, uuid)
 	}
 	ownerID := &pb.UUID{Value: account.OwnerID.Bytes[:]}
 	return toProtoOwnerType(account.OwnerType),

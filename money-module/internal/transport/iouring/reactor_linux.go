@@ -695,7 +695,7 @@ func raiseFileLimit() int {
 		l.Cur = l.Max
 		_ = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &l)
 	}
-	return int(min(l.Cur, 1<<20))
+	return int(min(l.Cur, 65535))
 }
 
 func closeFDs(fds []int) {

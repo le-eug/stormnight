@@ -113,6 +113,17 @@ func (h *MoneyModuleHandler) ArchiveSociety(
 	return societyResponse(society.ID.Bytes, society.Name, society.IsArchived), nil
 }
 
+func walletLookupError(err error) error {
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return status.Error(codes.NotFound, "wallet not found")
+	case errors.Is(err, service.ErrWalletWrongType):
+		return status.Error(codes.InvalidArgument, err.Error())
+	default:
+		return status.Error(codes.Internal, err.Error())
+	}
+}
+
 func (h *MoneyModuleHandler) CreateAccount(
 	ctx context.Context,
 	req *pb.CreateAccountRequest,
@@ -126,8 +137,8 @@ func (h *MoneyModuleHandler) CreateAccount(
 		return nil, err
 	}
 	walletID := tb.ID().Bytes()
-	err = h.Svc.CreateAccountForSociety(
-		ctx, walletID, req.BudgetName, req.OwnerType.String(), constants.ACCOUNT, societyID,
+	err = h.Svc.CreateWalletForSociety(
+		ctx, walletID, ownerID, req.BudgetName, req.OwnerType.String(), constants.ACCOUNT, societyID,
 	)
 	if err != nil {
 		return nil, societyError(err)
@@ -148,19 +159,15 @@ func (h *MoneyModuleHandler) ReadAccount(
 	ctx context.Context,
 	req *pb.GetWalletDetailsRequest,
 ) (*pb.WalletDetailsResponse, error) {
-
-	if req.GetId().String() == "" {
-		return nil, status.Error(codes.InvalidArgument, "user_id cannot be empty")
+	uuid, err := parseUUID(req.GetId(), "id")
+	if err != nil {
+		return nil, err
 	}
-	uuid := [16]byte(req.GetId().Value)
-	// forward to service layer
 
 	ownerType, ownerId, walletType, walletName, isArchived, societyID, err :=
 		h.Svc.ReadWallet(ctx, uuid, constants.ACCOUNT)
-
 	if err != nil {
-		//TODO: Determine what the error code should be
-		return nil, status.Error(codes.Internal, "User already exists")
+		return nil, walletLookupError(err)
 	}
 
 	out := &pb.WalletDetailsResponse{
@@ -222,22 +229,20 @@ func (h *MoneyModuleHandler) ArchiveAccount(
 	ctx context.Context,
 	req *pb.ArchiveWalletRequest,
 ) (*pb.WalletDetailsResponse, error) {
-	if req.GetId().String() == "" {
-		return nil, status.Error(codes.InvalidArgument, "user_id cannot be empty")
-	}
-	uuid := [16]byte(req.GetId().Value)
-
-	err := h.Svc.ArchiveAccount(ctx, uuid)
+	uuid, err := parseUUID(req.GetId(), "id")
 	if err != nil {
-		//TODO: Determine what the error code should be
-		return nil, status.Error(codes.Internal, "User already exists")
+		return nil, err
+	}
+	if _, _, _, _, _, _, err := h.Svc.ReadWallet(ctx, uuid, constants.ACCOUNT); err != nil {
+		return nil, walletLookupError(err)
+	}
+	if err := h.Svc.ArchiveAccount(ctx, uuid); err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
 	}
 	ownerType, ownerId, walletType, walletName, isArchived, societyID, err :=
 		h.Svc.ReadWallet(ctx, uuid, constants.ACCOUNT)
-
 	if err != nil {
-		//TODO: Determine what the error code should be
-		return nil, status.Error(codes.Internal, "User already exists")
+		return nil, walletLookupError(err)
 	}
 
 	out := &pb.WalletDetailsResponse{
@@ -265,8 +270,8 @@ func (h *MoneyModuleHandler) CreateBudget(
 		return nil, err
 	}
 	walletID := tb.ID().Bytes()
-	err = h.Svc.CreateAccountForSociety(
-		ctx, walletID, req.BudgetName, req.OwnerType.String(), constants.BUDGET, societyID,
+	err = h.Svc.CreateWalletForSociety(
+		ctx, walletID, ownerID, req.BudgetName, req.OwnerType.String(), constants.BUDGET, societyID,
 	)
 	if err != nil {
 		return nil, societyError(err)
@@ -287,20 +292,15 @@ func (h *MoneyModuleHandler) ReadBudget(
 	ctx context.Context,
 	req *pb.GetWalletDetailsRequest,
 ) (*pb.WalletDetailsResponse, error) {
-	//TODO: Do not know what to do with req.state, unknownFields or cache size
-
-	if req.GetId().String() == "" {
-		return nil, status.Error(codes.InvalidArgument, "user_id cannot be empty")
+	uuid, err := parseUUID(req.GetId(), "id")
+	if err != nil {
+		return nil, err
 	}
-	uuid := [16]byte(req.GetId().Value)
-	// forward to service layer
 
 	ownerType, ownerId, walletType, walletName, isArchived, societyID, err :=
 		h.Svc.ReadWallet(ctx, uuid, constants.BUDGET)
-
 	if err != nil {
-		//TODO: Determine what the error code should be
-		return nil, status.Error(codes.Internal, "User already exists")
+		return nil, walletLookupError(err)
 	}
 
 	out := &pb.WalletDetailsResponse{
@@ -356,22 +356,20 @@ func (h *MoneyModuleHandler) ArchiveBudget(
 	ctx context.Context,
 	req *pb.ArchiveWalletRequest,
 ) (*pb.WalletDetailsResponse, error) {
-	if req.GetId().String() == "" {
-		return nil, status.Error(codes.InvalidArgument, "user_id cannot be empty")
-	}
-	uuid := [16]byte(req.GetId().Value)
-
-	err := h.Svc.ArchiveAccount(ctx, uuid)
+	uuid, err := parseUUID(req.GetId(), "id")
 	if err != nil {
-		//TODO: Determine what the error code should be
-		return nil, status.Error(codes.Internal, "User already exists")
+		return nil, err
+	}
+	if _, _, _, _, _, _, err := h.Svc.ReadWallet(ctx, uuid, constants.BUDGET); err != nil {
+		return nil, walletLookupError(err)
+	}
+	if err := h.Svc.ArchiveAccount(ctx, uuid); err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
 	}
 	ownerType, ownerId, walletType, walletName, isArchived, societyID, err :=
 		h.Svc.ReadWallet(ctx, uuid, constants.BUDGET)
-
 	if err != nil {
-		//TODO: Determine what the error code should be
-		return nil, status.Error(codes.Internal, "User already exists")
+		return nil, walletLookupError(err)
 	}
 
 	out := &pb.WalletDetailsResponse{
