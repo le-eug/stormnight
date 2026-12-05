@@ -216,18 +216,27 @@ func (r *ring) close() {
 	}
 }
 
-// next returns a zeroed SQE slot, flushing if the SQ is full.
+// next returns a zeroed SQE slot, submitting pending SQEs if the SQ is full.
 func (r *ring) next() *sqe {
 	for i := 0; r.tail-atomic.LoadUint32(r.sqHead) == r.sqEntries; i++ {
 		if i == 100 {
 			panic("io_uring submission queue remained full")
 		}
-		r.poll()
+		// Submit without GETEVENTS first so a full CQ cannot block SQ draining.
+		if r.pending() > 0 {
+			r.submit()
+		} else {
+			r.poll()
+		}
 	}
 	e := &r.sqes[r.tail&r.sqMask]
 	*e = sqe{}
 	r.tail++
 	return e
+}
+
+func (r *ring) cqReady() uint32 {
+	return atomic.LoadUint32(r.cqTail) - *r.cqHead
 }
 
 // reserve guarantees n contiguous SQEs fit without flushing in between (for linked pairs).

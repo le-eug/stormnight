@@ -22,8 +22,8 @@ services:
       MM_PORT: 6767
       # Public deterministic key for local competition/testing only; override outside development.
       MM_BANK_ENCRYPTION_KEY: "${MM_BANK_ENCRYPTION_KEY:-v2DvjLPLeaRuPBW1+bhrGIhLU0SQc5MjVGa6sSix/zY=}"
-      GOMEMLIMIT: "768MiB"
-      GOGC: "200"
+      GOMEMLIMIT: "1GiB"
+      GOGC: "400"
     volumes:
       - mm_meta_data:/data/meta
     networks:

@@ -2,6 +2,7 @@ package h2grpc
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"log"
 	"math"
@@ -42,8 +43,28 @@ type rpcJob struct {
 type rpcResult struct {
 	connID   iouring.ConnID
 	streamID uint32
-	payload  []byte
+	framed   []byte  // 5-byte gRPC header + marshaled protobuf payload
+	pooled   *[]byte // backing pooled buffer returned after reactor copies to outBuf
 	st       *status.Status
+}
+
+var respBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 0, 512)
+		return &b
+	},
+}
+
+func getRespBuf() *[]byte {
+	return respBufPool.Get().(*[]byte)
+}
+
+func putRespBuf(bp *[]byte) {
+	if bp == nil || cap(*bp) > 65536 {
+		return
+	}
+	*bp = (*bp)[:0]
+	respBufPool.Put(bp)
 }
 
 // Option customizes Server behavior.
@@ -108,9 +129,11 @@ type Server struct {
 	conns   map[iouring.ConnID]*h2Conn
 
 	// Async worker dispatch and completion queue.
-	jobs   chan rpcJob
-	doneMu sync.Mutex
-	done   []rpcResult
+	jobs         chan rpcJob
+	doneMu       sync.Mutex
+	done         []rpcResult
+	dirtyConns   []*h2Conn
+	dirtySeen    map[iouring.ConnID]struct{}
 }
 
 // Compile-time assertions.
@@ -138,6 +161,7 @@ func NewServer(opts ...Option) *Server {
 		recoverPanics:  true,
 		methods:        make(map[string]registeredMethod),
 		conns:          make(map[iouring.ConnID]*h2Conn),
+		dirtySeen:      make(map[iouring.ConnID]struct{}, 64),
 		baseCtx:        context.Background(),
 	}
 	for _, opt := range opts {
@@ -224,15 +248,37 @@ func (s *Server) OnClose(id iouring.ConnID) {
 
 func (s *Server) OnWake() {
 	s.doneMu.Lock()
+	if len(s.done) == 0 {
+		s.doneMu.Unlock()
+		return
+	}
 	batch := s.done
 	s.done = nil
 	s.doneMu.Unlock()
 
+	s.dirtyConns = s.dirtyConns[:0]
+	clear(s.dirtySeen)
+
 	for _, res := range batch {
-		if c, ok := s.conns[res.connID]; ok {
-			c.onRPCResult(res)
+		c, ok := s.conns[res.connID]
+		if !ok {
+			if res.pooled != nil {
+				putRespBuf(res.pooled)
+			}
+			continue
+		}
+		c.onRPCResult(res)
+		if _, marked := s.dirtySeen[res.connID]; !marked {
+			s.dirtySeen[res.connID] = struct{}{}
+			s.dirtyConns = append(s.dirtyConns, c)
 		}
 	}
+
+	// Flush once per connection after coalescing all completed streams in the batch.
+	for _, c := range s.dirtyConns {
+		c.flush()
+	}
+	s.dirtyConns = s.dirtyConns[:0]
 }
 
 // --- Async RPC worker pool ---
@@ -257,7 +303,11 @@ func (s *Server) executeJob(job rpcJob) (res rpcResult) {
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("h2grpc: recovered panic in %s: %v\n%s", job.method.desc.MethodName, r, debug.Stack())
-				res.payload = nil
+				if res.pooled != nil {
+					putRespBuf(res.pooled)
+					res.pooled = nil
+				}
+				res.framed = nil
 				res.st = status.New(codes.Internal, "internal server error")
 			}
 		}()
@@ -292,20 +342,32 @@ func (s *Server) executeJob(job rpcJob) (res rpcResult) {
 		return res
 	}
 
-	out, err := proto.Marshal(msg)
+	bp := getRespBuf()
+	buf := (*bp)[:0]
+	// Reserve 5 bytes for the gRPC Length-Prefixed-Message header.
+	buf = append(buf, 0, 0, 0, 0, 0)
+	buf, err = (proto.MarshalOptions{}).MarshalAppend(buf, msg)
 	if err != nil {
+		*bp = buf
+		putRespBuf(bp)
 		res.st = status.Newf(codes.Internal, "grpc: error marshaling response: %v", err)
 		return res
 	}
-	if len(out) > s.maxSendMsgSize {
+	payloadLen := len(buf) - 5
+	if payloadLen > s.maxSendMsgSize {
+		*bp = buf
+		putRespBuf(bp)
 		res.st = status.Newf(
 			codes.ResourceExhausted,
 			"grpc: trying to send message larger than max (%d vs. %d)",
-			len(out),
+			payloadLen,
 			s.maxSendMsgSize,
 		)
 		return res
 	}
-	res.payload = out
+	binary.BigEndian.PutUint32(buf[1:5], uint32(payloadLen))
+	*bp = buf
+	res.framed = buf
+	res.pooled = bp
 	return res
 }

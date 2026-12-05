@@ -269,11 +269,18 @@ func (r *uringReactor) Serve(ctx context.Context) error {
 	}()
 
 	for !r.stopped.Load() {
-		if err := r.rings[0].u.wait(r.cfg.MinComplete, r.cfg.WaitWindow); err != nil {
-			if r.stopped.Load() {
-				break
+		// Fast path: if completions are already sitting in ring 0's CQ, submit
+		// any pending SQEs non-blockingly (RawSyscall6) without paying a Go
+		// scheduler P-handoff in blocking wait().
+		if r.rings[0].u.cqReady() > 0 {
+			r.rings[0].u.submit()
+		} else {
+			if err := r.rings[0].u.wait(r.cfg.MinComplete, r.cfg.WaitWindow); err != nil {
+				if r.stopped.Load() {
+					break
+				}
+				return err
 			}
-			return err
 		}
 		for _, rs := range r.rings[1:] {
 			rs.u.poll()
@@ -286,6 +293,10 @@ func (r *uringReactor) Serve(ctx context.Context) error {
 		if r.stopped.Load() {
 			break
 		}
+
+		// Drain any worker completions that arrived during this pass right away
+		// so they flush in the same iteration instead of waiting on another eventfd RTT.
+		r.handler.OnWake()
 
 		for _, rs := range r.rings[1:] {
 			rs.u.submit()

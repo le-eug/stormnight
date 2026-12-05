@@ -52,7 +52,8 @@ type h2Conn struct {
 	inBuf  []byte
 	outBuf []byte
 
-	hpackDec *hpack.Decoder
+	hpackDec    *hpack.Decoder
+	hpackFields []hpack.HeaderField
 
 	// CONTINUATION reassembly state.
 	expectContStream uint32
@@ -73,12 +74,15 @@ func newH2Conn(id iouring.ConnID, srv *Server) *h2Conn {
 	c := &h2Conn{
 		id:               id,
 		srv:              srv,
-		hpackDec:         hpack.NewDecoder(4096, nil),
+		hpackFields:      make([]hpack.HeaderField, 0, 16),
 		peerMaxFrameSize: defaultPeerMaxFrameSize,
 		peerInitWinSize:  defaultInitialWindowSize,
 		connSendWin:      defaultInitialWindowSize,
 		streams:          make(map[uint32]*h2Stream),
 	}
+	c.hpackDec = hpack.NewDecoder(4096, func(f hpack.HeaderField) {
+		c.hpackFields = append(c.hpackFields, f)
+	})
 	// Send server connection preface immediately (RFC 9113 §3.5).
 	c.outBuf = appendSettingsFrame(c.outBuf, [][2]uint32{
 		{uint32(settingMaxConcurrentStreams), serverMaxConcurrentStreams},
@@ -311,11 +315,16 @@ func (c *h2Conn) handleContinuation(fh frameHeader, payload []byte) {
 }
 
 func (c *h2Conn) processHeaderBlock(streamID uint32, endStream bool, block []byte) {
-	fields, err := c.hpackDec.DecodeFull(block)
-	if err != nil {
+	c.hpackFields = c.hpackFields[:0]
+	if _, err := c.hpackDec.Write(block); err != nil {
 		c.failConnection(errCodeCompression)
 		return
 	}
+	if err := c.hpackDec.Close(); err != nil {
+		c.failConnection(errCodeCompression)
+		return
+	}
+	fields := c.hpackFields
 
 	if c.draining {
 		c.outBuf = appendRSTStream(c.outBuf, streamID, errCodeRefusedStream)
@@ -495,6 +504,9 @@ func (c *h2Conn) dispatchStream(st *h2Stream) {
 }
 
 func (c *h2Conn) onRPCResult(res rpcResult) {
+	if res.pooled != nil {
+		defer putRespBuf(res.pooled)
+	}
 	if c.closed {
 		return
 	}
@@ -509,14 +521,11 @@ func (c *h2Conn) onRPCResult(res rpcResult) {
 
 	if res.st != nil && res.st.Code() != codes.OK {
 		c.sendErrorAndCloseStream(st, res.st)
-		c.flush()
 		return
 	}
 
-	framed := encodeGRPCMessage(res.payload)
 	c.outBuf = appendResponseHeaders(c.outBuf, st.id)
-	c.writeStreamData(st, framed)
-	c.flush()
+	c.writeStreamData(st, res.framed)
 }
 
 func (c *h2Conn) writeStreamData(st *h2Stream, remaining []byte) {
@@ -547,7 +556,12 @@ func (c *h2Conn) writeStreamData(st *h2Stream, remaining []byte) {
 		return
 	}
 
-	st.pendingData = remaining
+	// Copy remaining bytes if still backed by a pooled response buffer.
+	if len(remaining) > 0 {
+		remCopy := make([]byte, len(remaining))
+		copy(remCopy, remaining)
+		st.pendingData = remCopy
+	}
 	st.pendingTrailers = true
 	if !st.flowBlocked {
 		st.flowBlocked = true

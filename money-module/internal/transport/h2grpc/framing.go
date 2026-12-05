@@ -266,11 +266,3 @@ func decodeGRPCMessage(raw []byte, encoding string, maxRecvMsgSize int) ([]byte,
 		return nil, status.Errorf(codes.Internal, "invalid gRPC compression flag %d", compressed)
 	}
 }
-
-func encodeGRPCMessage(payload []byte) []byte {
-	out := make([]byte, 5+len(payload))
-	out[0] = 0 // uncompressed
-	binary.BigEndian.PutUint32(out[1:5], uint32(len(payload)))
-	copy(out[5:], payload)
-	return out
-}
