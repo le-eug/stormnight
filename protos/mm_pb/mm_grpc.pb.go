@@ -62,7 +62,7 @@ type MoneyModuleClient interface {
 	ReadBudget(ctx context.Context, in *GetWalletDetailsRequest, opts ...grpc.CallOption) (*WalletDetailsResponse, error)
 	UpdateBudget(ctx context.Context, in *UpdateBudgetRequest, opts ...grpc.CallOption) (*WalletDetailsResponse, error)
 	ArchiveBudget(ctx context.Context, in *ArchiveWalletRequest, opts ...grpc.CallOption) (*WalletDetailsResponse, error)
-	// Banking information routes (real accounts only)
+	// Banking information routes
 	CreateBankDetails(ctx context.Context, in *CreateBankDetailsRequest, opts ...grpc.CallOption) (*BankDetailsResponse, error)
 	ReadBankDetails(ctx context.Context, in *ReadBankDetailsRequest, opts ...grpc.CallOption) (*BankDetailsResponse, error)
 	UpdateBankDetails(ctx context.Context, in *UpdateBankDetailsRequest, opts ...grpc.CallOption) (*BankDetailsResponse, error)
@@ -333,7 +333,7 @@ type MoneyModuleServer interface {
 	ReadBudget(context.Context, *GetWalletDetailsRequest) (*WalletDetailsResponse, error)
 	UpdateBudget(context.Context, *UpdateBudgetRequest) (*WalletDetailsResponse, error)
 	ArchiveBudget(context.Context, *ArchiveWalletRequest) (*WalletDetailsResponse, error)
-	// Banking information routes (real accounts only)
+	// Banking information routes
 	CreateBankDetails(context.Context, *CreateBankDetailsRequest) (*BankDetailsResponse, error)
 	ReadBankDetails(context.Context, *ReadBankDetailsRequest) (*BankDetailsResponse, error)
 	UpdateBankDetails(context.Context, *UpdateBankDetailsRequest) (*BankDetailsResponse, error)

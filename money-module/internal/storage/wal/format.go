@@ -142,24 +142,28 @@ func decodeRecordAt(data []byte, fileOffset int64) (decodedRecord, error) {
 
 // --- Payload Encoders & Decoders ---
 
-func encodeCreateSociety(id [16]byte, name string) []byte {
-	b := make([]byte, 16+2+len(name))
+func encodeCreateSociety(id [16]byte, realLedgerID, virtualLedgerID int32, name string) []byte {
+	b := make([]byte, 16+4+4+2+len(name))
 	copy(b[0:16], id[:])
-	binary.LittleEndian.PutUint16(b[16:18], uint16(len(name)))
-	copy(b[18:], name)
+	binary.LittleEndian.PutUint32(b[16:20], uint32(realLedgerID))
+	binary.LittleEndian.PutUint32(b[20:24], uint32(virtualLedgerID))
+	binary.LittleEndian.PutUint16(b[24:26], uint16(len(name)))
+	copy(b[26:], name)
 	return b
 }
 
-func decodeCreateSociety(p []byte) (id [16]byte, name string, err error) {
-	if len(p) < 18 {
-		return id, "", ErrCorruptRecord
+func decodeCreateSociety(p []byte) (id [16]byte, realLedgerID, virtualLedgerID int32, name string, err error) {
+	if len(p) < 26 {
+		return id, 0, 0, "", ErrCorruptRecord
 	}
 	copy(id[:], p[0:16])
-	n := int(binary.LittleEndian.Uint16(p[16:18]))
-	if len(p) != 18+n {
-		return id, "", ErrCorruptRecord
+	realLedgerID = int32(binary.LittleEndian.Uint32(p[16:20]))
+	virtualLedgerID = int32(binary.LittleEndian.Uint32(p[20:24]))
+	n := int(binary.LittleEndian.Uint16(p[24:26]))
+	if len(p) != 26+n {
+		return id, 0, 0, "", ErrCorruptRecord
 	}
-	return id, string(p[18:]), nil
+	return id, realLedgerID, virtualLedgerID, string(p[26:]), nil
 }
 
 func encodeIDTimestamp(id [16]byte, unixNano int64) []byte {

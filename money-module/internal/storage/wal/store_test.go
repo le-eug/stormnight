@@ -30,8 +30,12 @@ func TestWAL_PersistAcrossReopen(t *testing.T) {
 	ownerID := makeID(3, 1)
 	txID := makeID(4, 1)
 
-	if err := s.CreateSociety(ctx, socID, "DevSoc"); err != nil {
+	socCreated, err := s.CreateSociety(ctx, socID, "DevSoc")
+	if err != nil {
 		t.Fatalf("CreateSociety: %v", err)
+	}
+	if socCreated.RealLedgerID != 100 || socCreated.VirtualLedgerID != 101 {
+		t.Fatalf("unexpected ledger IDs: %+v", socCreated)
 	}
 	if err := s.CreateAccount(ctx, AccountRecord{
 		ID:          accID,
@@ -84,8 +88,16 @@ func TestWAL_PersistAcrossReopen(t *testing.T) {
 	defer s2.Close()
 
 	soc, err := s2.ReadSociety(socID)
-	if err != nil || soc.Name != "DevSoc" || !soc.IsArchived {
+	if err != nil || soc.Name != "DevSoc" || !soc.IsArchived || soc.RealLedgerID != 100 || soc.VirtualLedgerID != 101 {
 		t.Fatalf("unexpected replayed society: %+v, err=%v", soc, err)
+	}
+	// Creating another society after reopen must allocate fresh non-overlapping ledger IDs.
+	soc2, err := s2.CreateSociety(ctx, makeID(1, 2), "CSESoc")
+	if err != nil {
+		t.Fatalf("CreateSociety #2: %v", err)
+	}
+	if soc2.RealLedgerID != 102 || soc2.VirtualLedgerID != 103 {
+		t.Fatalf("expected ledger IDs 102/103 after reopen, got %+v", soc2)
 	}
 	acc, err := s2.ReadAccount(accID)
 	if err != nil || acc.AccountName != "Treasury" || acc.SocietyID != socID || acc.IsArchived {
@@ -188,7 +200,7 @@ func TestWAL_TornTailCrashRecovery(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	soc1 := makeID(7, 1)
-	if err := s.CreateSociety(ctx, soc1, "BeforeCrash"); err != nil {
+	if _, err := s.CreateSociety(ctx, soc1, "BeforeCrash"); err != nil {
 		t.Fatalf("CreateSociety: %v", err)
 	}
 	if err := s.Close(); err != nil {
@@ -214,7 +226,7 @@ func TestWAL_TornTailCrashRecovery(t *testing.T) {
 		t.Fatalf("lost committed society across torn tail recovery: %+v, err=%v", soc, err)
 	}
 	soc2 := makeID(7, 2)
-	if err := s2.CreateSociety(ctx, soc2, "AfterRecovery"); err != nil {
+	if _, err := s2.CreateSociety(ctx, soc2, "AfterRecovery"); err != nil {
 		t.Fatalf("CreateSociety after recovery: %v", err)
 	}
 	_ = s2.Close()

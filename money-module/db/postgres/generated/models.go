@@ -146,6 +146,20 @@ type Account struct {
 	OwnerType   OwnerType
 	OwnerID     pgtype.UUID
 	ArchivedAt  pgtype.Timestamptz
+	SocietyID   pgtype.UUID
+}
+
+type Society struct {
+	ID              pgtype.UUID
+	Name            string
+	IsArchived      bool
+	RealLedgerID    int32
+	VirtualLedgerID int32
+}
+
+type BankDetails struct {
+	AccountID        pgtype.UUID
+	EncryptedDetails []byte
 }
 
 type Transfer struct {

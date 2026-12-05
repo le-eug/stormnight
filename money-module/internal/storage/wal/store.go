@@ -19,16 +19,19 @@ var (
 )
 
 const (
-	maxGroupCommitBatch = 256
-	writeQueueCap       = 4096
+	maxGroupCommitBatch      = 256
+	writeQueueCap            = 4096
+	initialSocietyLedgerSeq  = int32(100) // matches 00004_create_societies.sql
 )
 
 // SocietyRecord is the persisted metadata for a society.
 type SocietyRecord struct {
-	ID         [16]byte
-	Name       string
-	ArchivedAt time.Time
-	IsArchived bool
+	ID              [16]byte
+	Name            string
+	RealLedgerID    int32
+	VirtualLedgerID int32
+	ArchivedAt      time.Time
+	IsArchived      bool
 }
 
 // AccountRecord is the persisted metadata for a real account or virtual budget.
@@ -107,6 +110,7 @@ type Store struct {
 
 	mu               sync.RWMutex
 	societies        map[[16]byte]*SocietyRecord
+	nextLedgerID     int32
 	accounts         map[[16]byte]*AccountRecord
 	societyAccounts  map[[16]byte][][16]byte
 	bankDetails      map[[16]byte][]byte
@@ -141,6 +145,7 @@ func Open(path string) (*Store, error) {
 	s := &Store{
 		path:             path,
 		societies:        make(map[[16]byte]*SocietyRecord),
+		nextLedgerID:     initialSocietyLedgerSeq,
 		accounts:         make(map[[16]byte]*AccountRecord),
 		societyAccounts:  make(map[[16]byte][][16]byte),
 		bankDetails:      make(map[[16]byte][]byte),
@@ -399,11 +404,22 @@ func (s *Store) applyReplayedRecord(rec decodedRecord) error {
 		return nil
 
 	case OpCreateSociety:
-		id, name, err := decodeCreateSociety(rec.payload)
+		id, realLedger, virtualLedger, name, err := decodeCreateSociety(rec.payload)
 		if err != nil {
 			return err
 		}
-		s.societies[id] = &SocietyRecord{ID: id, Name: name}
+		s.societies[id] = &SocietyRecord{
+			ID:              id,
+			Name:            name,
+			RealLedgerID:    realLedger,
+			VirtualLedgerID: virtualLedger,
+		}
+		if realLedger >= s.nextLedgerID {
+			s.nextLedgerID = realLedger + 1
+		}
+		if virtualLedger >= s.nextLedgerID {
+			s.nextLedgerID = virtualLedger + 1
+		}
 
 	case OpArchiveSociety:
 		id, ts, err := decodeIDTimestamp(rec.payload)
@@ -521,20 +537,62 @@ func (s *Store) submitWrite(ctx context.Context, req writeRequest) error {
 
 // --- Society Operations ---
 
-func (s *Store) CreateSociety(ctx context.Context, id [16]byte, name string) error {
+// SeedSociety inserts a society with explicit ledger IDs idempotently.
+func (s *Store) SeedSociety(ctx context.Context, rec SocietyRecord) error {
 	return s.submitWrite(ctx, writeRequest{
+		key: entityKey{kind: entitySociety, id: rec.ID},
+		prepare: func() ([]pendingOp, []recordSpan, func([]recordSpan), error) {
+			if _, exists := s.societies[rec.ID]; exists {
+				return nil, nil, nil, nil
+			}
+			op := pendingOp{
+				op:      OpCreateSociety,
+				payload: encodeCreateSociety(rec.ID, rec.RealLedgerID, rec.VirtualLedgerID, rec.Name),
+			}
+			apply := func(_ []recordSpan) {
+				cp := rec
+				s.societies[rec.ID] = &cp
+				if rec.RealLedgerID >= s.nextLedgerID {
+					s.nextLedgerID = rec.RealLedgerID + 1
+				}
+				if rec.VirtualLedgerID >= s.nextLedgerID {
+					s.nextLedgerID = rec.VirtualLedgerID + 1
+				}
+			}
+			return []pendingOp{op}, nil, apply, nil
+		},
+	})
+}
+
+func (s *Store) CreateSociety(ctx context.Context, id [16]byte, name string) (SocietyRecord, error) {
+	var out SocietyRecord
+	err := s.submitWrite(ctx, writeRequest{
 		key: entityKey{kind: entitySociety, id: id},
 		prepare: func() ([]pendingOp, []recordSpan, func([]recordSpan), error) {
 			if _, exists := s.societies[id]; exists {
 				return nil, nil, nil, ErrAlreadyExists
 			}
-			op := pendingOp{op: OpCreateSociety, payload: encodeCreateSociety(id, name)}
+			realLedger := s.nextLedgerID
+			virtualLedger := s.nextLedgerID + 1
+			s.nextLedgerID += 2
+			op := pendingOp{
+				op:      OpCreateSociety,
+				payload: encodeCreateSociety(id, realLedger, virtualLedger, name),
+			}
 			apply := func(_ []recordSpan) {
-				s.societies[id] = &SocietyRecord{ID: id, Name: name}
+				rec := SocietyRecord{
+					ID:              id,
+					Name:            name,
+					RealLedgerID:    realLedger,
+					VirtualLedgerID: virtualLedger,
+				}
+				s.societies[id] = &rec
+				out = rec
 			}
 			return []pendingOp{op}, nil, apply, nil
 		},
 	})
+	return out, err
 }
 
 func (s *Store) ReadSociety(id [16]byte) (SocietyRecord, error) {
@@ -696,6 +754,95 @@ func (s *Store) ListSocietyAccounts(societyID [16]byte) []AccountRecord {
 }
 
 // --- Encrypted Bank Details & APP 11.2 Physical Shredding ---
+
+// CreateBankDetails inserts encrypted bank details for accountID (failing with
+// ErrAlreadyExists if already present) and appends an immutable CREATE audit record.
+func (s *Store) CreateBankDetails(
+	ctx context.Context,
+	accountID [16]byte,
+	ciphertext []byte,
+	auditID [16]byte,
+) error {
+	ctCopy := make([]byte, len(ciphertext))
+	copy(ctCopy, ciphertext)
+
+	return s.submitWrite(ctx, writeRequest{
+		key: entityKey{kind: entityBank, id: accountID},
+		prepare: func() ([]pendingOp, []recordSpan, func([]recordSpan), error) {
+			if _, exists := s.bankDetails[accountID]; exists {
+				return nil, nil, nil, ErrAlreadyExists
+			}
+			now := time.Now().UTC()
+			ops := []pendingOp{
+				{op: OpPutBankDetails, payload: encodePutBankDetails(accountID, ctCopy)},
+				{op: OpBankAudit, payload: encodeBankAudit(auditID, accountID, BankAuditCreate, now.UnixNano())},
+			}
+			apply := func(spans []recordSpan) {
+				s.bankDetails[accountID] = ctCopy
+				s.bankSpans[accountID] = []recordSpan{spans[0]}
+				s.bankAudits = append(s.bankAudits, BankAuditRecord{
+					ID:        auditID,
+					AccountID: accountID,
+					Action:    BankAuditCreate,
+					CreatedAt: now,
+				})
+			}
+			return ops, nil, apply, nil
+		},
+	})
+}
+
+// UpdateBankDetails replaces existing encrypted bank details for accountID
+// (returning ErrNotFound if absent), physically shredding the previous
+// ciphertext on disk, and appends an immutable UPDATE audit record.
+func (s *Store) UpdateBankDetails(
+	ctx context.Context,
+	accountID [16]byte,
+	ciphertext []byte,
+	auditID [16]byte,
+) error {
+	ctCopy := make([]byte, len(ciphertext))
+	copy(ctCopy, ciphertext)
+
+	return s.submitWrite(ctx, writeRequest{
+		key: entityKey{kind: entityBank, id: accountID},
+		prepare: func() ([]pendingOp, []recordSpan, func([]recordSpan), error) {
+			if _, exists := s.bankDetails[accountID]; !exists {
+				return nil, nil, nil, ErrNotFound
+			}
+			oldSpans := append([]recordSpan(nil), s.bankSpans[accountID]...)
+			now := time.Now().UTC()
+			ops := []pendingOp{
+				{op: OpPutBankDetails, payload: encodePutBankDetails(accountID, ctCopy)},
+				{op: OpBankAudit, payload: encodeBankAudit(auditID, accountID, BankAuditUpdate, now.UnixNano())},
+			}
+			apply := func(spans []recordSpan) {
+				s.bankDetails[accountID] = ctCopy
+				s.bankSpans[accountID] = []recordSpan{spans[0]}
+				s.bankAudits = append(s.bankAudits, BankAuditRecord{
+					ID:        auditID,
+					AccountID: accountID,
+					Action:    BankAuditUpdate,
+					CreatedAt: now,
+				})
+			}
+			return ops, oldSpans, apply, nil
+		},
+	})
+}
+
+// ReadBankDetailsAudited reads encrypted bank details for accountID and
+// durably writes an immutable READ audit entry (APP 11.1).
+func (s *Store) ReadBankDetailsAudited(ctx context.Context, accountID, auditID [16]byte) ([]byte, error) {
+	ct, err := s.ReadBankDetails(accountID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.AppendBankAudit(ctx, auditID, accountID, BankAuditRead); err != nil {
+		return nil, err
+	}
+	return ct, nil
+}
 
 // PutBankDetails durably stores encrypted bank details for accountID, shredding
 // any previous ciphertext record for accountID in-place on disk, and appends an

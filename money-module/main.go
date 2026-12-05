@@ -89,6 +89,11 @@ func main() {
 	initCtx, cancel := ctx.WithTimeout(ctx.Background(), 10*time.Second)
 	defer cancel()
 
+	bankEncryptionKey, err := constants.BankEncryptionKeyFromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	walPath := os.Getenv("MM_WAL_PATH")
 	if walPath == "" {
 		walPath = "/data/meta/metadata.wal"
@@ -112,8 +117,9 @@ func main() {
 	defer tbClient.Close()
 
 	service := &service.MoneyModuleService{
-		Tb:      tbClient,
-		Queries: accountRepo,
+		Tb:                tbClient,
+		Queries:           accountRepo,
+		BankEncryptionKey: bankEncryptionKey,
 	}
 
 	handler := &handlers.MoneyModuleHandler{

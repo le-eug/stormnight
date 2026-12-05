@@ -20,7 +20,8 @@ services:
       MM_WAL_PATH: "/data/meta/metadata.wal"
       TIGERBEETLE_ADDRESS: "warchest-tigerbeetle:3000"
       MM_PORT: 6767
-      MM_BANK_ENCRYPTION_KEY: "${MM_BANK_ENCRYPTION_KEY:-}"
+      # Public deterministic key for local competition/testing only; override outside development.
+      MM_BANK_ENCRYPTION_KEY: "${MM_BANK_ENCRYPTION_KEY:-v2DvjLPLeaRuPBW1+bhrGIhLU0SQc5MjVGa6sSix/zY=}"
       GOMEMLIMIT: "768MiB"
       GOGC: "200"
     volumes:
