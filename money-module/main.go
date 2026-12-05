@@ -6,18 +6,21 @@ import (
 	"log"
 	"net"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	constants "money-module/internal/config"
 	handlers "money-module/internal/grpc"
 	service "money-module/internal/service"
+	"money-module/internal/transport/h2grpc"
+	"money-module/internal/transport/iouring"
 
 	pb "warchest/protos/mm_pb"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	tb "github.com/tigerbeetle/tigerbeetle-go"
-	"google.golang.org/grpc"
 )
 
 func init_tb() (tb.Client, error) {
@@ -82,8 +85,6 @@ func init_tb() (tb.Client, error) {
 }
 
 func main() {
-	grpcServer := grpc.NewServer()
-
 	initCtx, cancel := ctx.WithTimeout(ctx.Background(), 10*time.Second)
 	defer cancel()
 
@@ -115,20 +116,30 @@ func main() {
 	handler := &handlers.MoneyModuleHandler{
 		Svc: service,
 	}
-	pb.RegisterMoneyModuleServer(grpcServer, handler)
+	srv := h2grpc.NewServer()
+	pb.RegisterMoneyModuleServer(srv, handler)
 
 	port := os.Getenv("MM_PORT")
 	if port == "" {
 		port = "6767"
 	}
 
-	lis, err := net.Listen("tcp", ":"+port)
+	reactorCfg := iouring.ConfigFromEnv("0.0.0.0:" + port)
+	reactor, err := iouring.NewReactor(reactorCfg, srv)
 	if err != nil {
-		log.Fatalf("Failed to listen on port %s: %v", port, err)
+		log.Fatalf("Failed to initialise transport reactor on :%s: %v", port, err)
 	}
 
-	log.Printf("MoneyModule gRPC server listening on :%s...", port)
-	if err = grpcServer.Serve(lis); err != nil {
+	runCtx, stop := signal.NotifyContext(ctx.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	log.Printf(
+		"MoneyModule gRPC server listening on %s (transport=%s, workers=%d)...",
+		reactor.Addr(),
+		reactor.TransportName(),
+		srv.WorkerCount(),
+	)
+	if err = srv.Serve(runCtx, reactor); err != nil {
 		log.Fatalf("gRPC server failed: %v", err)
 	}
 }
